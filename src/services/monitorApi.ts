@@ -1,0 +1,779 @@
+import type {
+  LayoutMode,
+  MetricSample,
+  NodeMetricsDetail,
+  PingCarrierSeries,
+  PresetKey,
+  ProbeNode,
+  RenderEngineMode,
+  SiteInfo,
+  ThemeCustomConfig,
+} from '../types';
+import { PRESET_ORDER } from '../presets';
+
+const DEFAULT_CONFIG: ThemeCustomConfig = {
+  default_preset: 'lumen',
+  allow_visitor_switch: true,
+  default_layout: 'cluster',
+  enable_inspector: true,
+  render_engine: 'auto',
+};
+
+const REGION_NAMES: Record<string, string> = {
+  HKG: '香港 HKG',
+  TYO: '东京 TYO',
+  SGP: '新加坡 SGP',
+  LAX: '洛杉矶 LAX',
+  FRA: '法兰克福 FRA',
+  LON: '伦敦 LON',
+  NRT: '东京 NRT',
+  SIN: '新加坡 SIN',
+  SJC: '圣何塞 SJC',
+  KR: '首尔 ICN',
+  US: '北美 US',
+  DE: '德国 DE',
+  JP: '日本 JP',
+  HK: '香港 HKG',
+  SG: '新加坡 SGP',
+};
+
+function normalizeRegionCode(raw?: string): { code: string; label: string } {
+  if (!raw) return { code: 'GLB', label: '全球节点' };
+  const upper = raw.trim().toUpperCase();
+  const aliasMap: Record<string, string> = {
+    HK: 'HKG',
+    HONGKONG: 'HKG',
+    JP: 'TYO',
+    TOKYO: 'TYO',
+    NRT: 'TYO',
+    SG: 'SGP',
+    SIN: 'SGP',
+    US: 'LAX',
+    SJC: 'LAX',
+    DE: 'FRA',
+    UK: 'LON',
+    GB: 'LON',
+  };
+  const code = aliasMap[upper] ?? upper.slice(0, 3);
+  return {
+    code,
+    label: REGION_NAMES[code] ?? REGION_NAMES[upper] ?? `${code} 集群`,
+  };
+}
+
+function asNumber(val: unknown, fallback = 0): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Normalizes node payloads from `monitor-probe/monitor` (/api/nodes & /api/ws)
+ * as well as compatible community probe schemas (Komari / Nezha style keys).
+ */
+export function normalizeApiNode(raw: Record<string, unknown>, prev?: ProbeNode): ProbeNode {
+  const stats = (raw.stats ?? raw.status ?? raw.metrics ?? raw) as Record<string, unknown>;
+  const id = String(raw.id ?? raw.uuid ?? raw.name ?? Math.random().toString(36).slice(2));
+  const name = String(raw.name ?? raw.host ?? `Node-${id.slice(0, 4)}`);
+  const rawGroup = String(raw.group ?? raw.region ?? raw.country ?? raw.location ?? '');
+  const inferredFromName = name.includes('·') ? name.split('·')[0].trim() : name.split('-')[0].trim();
+  const regionInfo = normalizeRegionCode(rawGroup || inferredFromName);
+
+  const online =
+    typeof raw.online === 'boolean'
+      ? raw.online
+      : typeof stats.online === 'boolean'
+        ? stats.online
+        : asNumber(stats.uptime ?? raw.uptime, 0) > 0;
+
+  const cpu = Math.min(100, Math.max(0, asNumber(stats.cpu ?? stats.cpu_usage ?? raw.cpu, 0)));
+  const memTotal = asNumber(stats.mem_total ?? raw.mem_total ?? stats.memory_total, 4 * 1024 ** 3);
+  const memUsed = asNumber(stats.mem_used ?? raw.mem_used ?? stats.memory_used, 0);
+  const swapTotal = asNumber(stats.swap_total ?? raw.swap_total, 0);
+  const swapUsed = asNumber(stats.swap_used ?? raw.swap_used, 0);
+  const diskTotal = asNumber(stats.disk_total ?? raw.disk_total, 80 * 1024 ** 3);
+  const diskUsed = asNumber(stats.disk_used ?? raw.disk_used, 0);
+
+  const netRx = asNumber(stats.net_rx ?? stats.net_in_speed ?? raw.net_rx, 0);
+  const netTx = asNumber(stats.net_tx ?? stats.net_out_speed ?? raw.net_tx, 0);
+  const netRxTotal = asNumber(stats.net_rx_total ?? stats.net_in_transfer ?? raw.net_rx_total, 0);
+  const netTxTotal = asNumber(stats.net_tx_total ?? stats.net_out_transfer ?? raw.net_tx_total, 0);
+
+  const loadArr = Array.isArray(stats.load)
+    ? stats.load
+    : [stats.load1 ?? 0, stats.load5 ?? 0, stats.load15 ?? 0];
+  const load: [number, number, number] = [
+    asNumber(loadArr[0], 0.2),
+    asNumber(loadArr[1], 0.18),
+    asNumber(loadArr[2], 0.15),
+  ];
+
+  const pingMs = Math.max(
+    1,
+    Math.round(asNumber(stats.ping ?? stats.ping_ms ?? raw.ping ?? prev?.pingMs, 28))
+  );
+  const prevHistory = prev?.pingHistory ?? Array.from({ length: 18 }, () => pingMs);
+  const pingHistory = [...prevHistory.slice(-19), pingMs];
+
+  const rawExpire = raw.expire_at ?? raw.expired_at ?? raw.billing_end;
+  const expireAt =
+    typeof rawExpire === 'number'
+      ? rawExpire < 1e12
+        ? rawExpire * 1000
+        : rawExpire
+      : typeof rawExpire === 'string' && rawExpire
+        ? Date.parse(rawExpire)
+        : undefined;
+
+  return {
+    id,
+    name,
+    region: regionInfo.code,
+    regionLabel: regionInfo.label,
+    os: String(raw.os ?? stats.os ?? 'Debian 12'),
+    arch: String(raw.arch ?? stats.arch ?? 'x86_64'),
+    cpuModel: raw.cpu_model ? String(raw.cpu_model) : undefined,
+    cores: raw.cores ? asNumber(raw.cores) : undefined,
+    online,
+    uptime: asNumber(stats.uptime ?? raw.uptime, 0),
+    cpu,
+    load,
+    memUsed,
+    memTotal,
+    swapUsed,
+    swapTotal,
+    diskUsed,
+    diskTotal,
+    netRx,
+    netTx,
+    netRxTotal,
+    netTxTotal,
+    trafficLimit: raw.traffic_limit ? asNumber(raw.traffic_limit) : undefined,
+    expireAt: Number.isFinite(expireAt) ? expireAt : undefined,
+    pingMs,
+    pingHistory,
+    packetLoss: asNumber(stats.loss ?? raw.loss, 0),
+  };
+}
+
+export async function fetchSiteAndConfig(): Promise<{
+  site: SiteInfo;
+  config: ThemeCustomConfig;
+}> {
+  let site: SiteInfo = {
+    siteName: 'PlasmaProbe',
+    loggedIn: false,
+    publicEnabled: true,
+    retentionDays: 7,
+    isLiveDemo: true,
+  };
+  let config: ThemeCustomConfig = { ...DEFAULT_CONFIG };
+
+  try {
+    const meRes = await fetch('./api/me', { headers: { Accept: 'application/json' } });
+    const ct = meRes.headers.get('content-type') ?? '';
+    if (meRes.ok && ct.includes('application/json')) {
+      const data = (await meRes.json()) as Record<string, unknown>;
+      site = {
+        siteName: String(data.site_name ?? data.title ?? 'PlasmaProbe'),
+        loggedIn: Boolean(data.logged_in ?? data.authenticated ?? false),
+        publicEnabled: Boolean(data.public ?? data.public_enabled ?? true),
+        retentionDays: asNumber(data.retention_days ?? data.history_days, 7),
+        isLiveDemo: false,
+      };
+    }
+  } catch {
+    // Standalone / preview mode
+  }
+
+  try {
+    const cfgRes = await fetch('./api/themes/plasma-probe/config', {
+      headers: { Accept: 'application/json' },
+    });
+    const ct = cfgRes.headers.get('content-type') ?? '';
+    if (cfgRes.ok && ct.includes('application/json')) {
+      const rawCfg = (await cfgRes.json()) as Record<string, unknown>;
+      const presetCandidate = String(rawCfg.default_preset ?? 'lumen') as PresetKey;
+      const layoutCandidate = String(rawCfg.default_layout ?? 'cluster') as LayoutMode;
+      const engineCandidate = String(rawCfg.render_engine ?? 'auto') as RenderEngineMode;
+
+      config = {
+        default_preset: PRESET_ORDER.includes(presetCandidate) ? presetCandidate : 'lumen',
+        allow_visitor_switch:
+          typeof rawCfg.allow_visitor_switch === 'boolean' ? rawCfg.allow_visitor_switch : true,
+        default_layout: ['cluster', 'grid', 'compact', 'stage'].includes(layoutCandidate)
+          ? layoutCandidate
+          : 'cluster',
+        enable_inspector:
+          typeof rawCfg.enable_inspector === 'boolean' ? rawCfg.enable_inspector : true,
+        render_engine: ['auto', 'webgl', 'lite'].includes(engineCandidate)
+          ? engineCandidate
+          : 'auto',
+      };
+    }
+  } catch {
+    // Use default theme.json values
+  }
+
+  return { site, config };
+}
+
+export async function fetchInitialNodes(): Promise<{ nodes: ProbeNode[]; isLiveDemo: boolean }> {
+  try {
+    const res = await fetch('./api/nodes', { headers: { Accept: 'application/json' } });
+    const ct = res.headers.get('content-type') ?? '';
+    if (res.ok && ct.includes('application/json')) {
+      const payload = (await res.json()) as unknown;
+      const arr = Array.isArray(payload)
+        ? payload
+        : Array.isArray((payload as Record<string, unknown>)?.nodes)
+          ? ((payload as Record<string, unknown>).nodes as unknown[])
+          : null;
+      if (arr) {
+        return {
+          nodes: arr.map((item) => normalizeApiNode(item as Record<string, unknown>)),
+          isLiveDemo: false,
+        };
+      }
+    }
+  } catch {
+    // Fall through to live simulated nodes
+  }
+
+  return {
+    nodes: createDemoFleet(),
+    isLiveDemo: true,
+  };
+}
+
+async function decodeWsPayload(data: unknown): Promise<unknown> {
+  if (typeof data === 'string') {
+    return JSON.parse(data);
+  }
+  if (data instanceof Blob || data instanceof ArrayBuffer) {
+    const blob = data instanceof Blob ? data : new Blob([data]);
+    if ('DecompressionStream' in window) {
+      try {
+        const ds = new DecompressionStream('gzip');
+        const text = await new Response(blob.stream().pipeThrough(ds)).text();
+        return JSON.parse(text);
+      } catch {
+        const rawText = await blob.text();
+        return JSON.parse(rawText);
+      }
+    }
+    const fallbackText = await blob.text();
+    return JSON.parse(fallbackText);
+  }
+  return null;
+}
+
+export function subscribeLiveSnapshots(
+  isLiveDemo: boolean,
+  onSnapshot: (updater: (prev: ProbeNode[]) => ProbeNode[]) => void,
+  onWsState: (state: 'connected' | 'reconnecting' | 'demo') => void,
+  onHeartbeat?: () => void
+): () => void {
+  if (isLiveDemo) {
+    onWsState('demo');
+    const timer = window.setInterval(() => {
+      onSnapshot((prev) => stepDemoFleet(prev));
+      onHeartbeat?.();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }
+
+  let disposed = false;
+  let ws: WebSocket | null = null;
+  let retryTimer: number | undefined;
+  let attempt = 0;
+
+  const connect = () => {
+    if (disposed) return;
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const supportsGzip = 'DecompressionStream' in window;
+    const url = `${proto}//${window.location.host}${window.location.pathname.replace(/\/[^/]*$/, '')}/api/ws${supportsGzip ? '?gzip' : ''}`;
+
+    onWsState('reconnecting');
+    ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => {
+      attempt = 0;
+      onWsState('connected');
+    };
+
+    ws.onmessage = async (ev) => {
+      try {
+        const parsed = (await decodeWsPayload(ev.data)) as Record<string, unknown> | unknown[];
+        const list = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed?.nodes)
+            ? (parsed.nodes as unknown[])
+            : null;
+        if (list) {
+          onSnapshot((prev) => {
+            const prevMap = new Map(prev.map((n) => [n.id, n]));
+            return list.map((raw) => {
+              const obj = raw as Record<string, unknown>;
+              const id = String(obj.id ?? obj.uuid ?? obj.name ?? '');
+              return normalizeApiNode(obj, prevMap.get(id));
+            });
+          });
+          onHeartbeat?.();
+        }
+      } catch {
+        // Ignore malformed frame
+      }
+    };
+
+    ws.onclose = () => {
+      if (disposed) return;
+      onWsState('reconnecting');
+      const delay = Math.min(10000, 1500 * Math.pow(1.5, attempt++));
+      retryTimer = window.setTimeout(connect, delay);
+    };
+
+    ws.onerror = () => {
+      ws?.close();
+    };
+  };
+
+  connect();
+
+  return () => {
+    disposed = true;
+    if (retryTimer) window.clearTimeout(retryTimer);
+    ws?.close();
+  };
+}
+
+export async function fetchNodeHistory(
+  node: ProbeNode,
+  hours: number,
+  isLiveDemo: boolean
+): Promise<NodeMetricsDetail> {
+  if (!isLiveDemo) {
+    try {
+      const res = await fetch(
+        `./api/nodes/${encodeURIComponent(node.id)}/metrics?hours=${hours}&points=72`,
+        { headers: { Accept: 'application/json' } }
+      );
+      const ct = res.headers.get('content-type') ?? '';
+      if (res.ok && ct.includes('application/json')) {
+        const data = (await res.json()) as Record<string, unknown>;
+        const rawSamples = (data.metrics ?? data.samples ?? []) as Array<Record<string, unknown>>;
+        const metrics: MetricSample[] = rawSamples.map((s) => {
+          const tsRaw = asNumber(s.ts ?? s.time ?? s.timestamp, Date.now());
+          const memTot = asNumber(s.mem_total, node.memTotal || 1);
+          const memUsed = asNumber(s.mem_used, 0);
+          return {
+            ts: tsRaw < 1e12 ? tsRaw * 1000 : tsRaw,
+            cpu: asNumber(s.cpu, 0),
+            memPct:
+              typeof s.mem_pct === 'number'
+                ? s.mem_pct
+                : Math.min(100, (memUsed / Math.max(1, memTot)) * 100),
+            netRx: asNumber(s.net_rx, 0),
+            netTx: asNumber(s.net_tx, 0),
+          };
+        });
+
+        const palette = ['#67e8f9', '#fbbf24', '#c084fc', '#34d399'];
+        const rawProbes = (data.probes ?? []) as Array<Record<string, unknown>>;
+        const lossMap = (data.loss ?? {}) as Record<string, number>;
+        const probes: PingCarrierSeries[] = rawProbes.map((p, idx) => {
+          const pid = String(p.id ?? idx);
+          const pts = ((p.points ?? p.samples ?? []) as Array<Record<string, unknown>>).map(
+            (pt) => {
+              const t = asNumber(pt.ts ?? pt.time, Date.now());
+              const msVal = pt.ms ?? pt.rtt ?? pt.latency;
+              return {
+                ts: t < 1e12 ? t * 1000 : t,
+                ms: msVal == null ? null : asNumber(msVal, 0),
+              };
+            }
+          );
+          const validPts = pts.filter((pt) => pt.ms != null);
+          const latest = validPts.length > 0 ? (validPts[validPts.length - 1].ms ?? 0) : node.pingMs;
+          return {
+            id: pid,
+            name: String(p.name ?? `Probe ${idx + 1}`),
+            color: palette[idx % palette.length],
+            lossPct: asNumber(lossMap[pid] ?? p.loss, 0),
+            currentMs: Math.round(latest),
+            points: pts,
+          };
+        });
+
+        if (metrics.length > 0 || probes.length > 0) {
+          return { nodeId: node.id, hours, metrics, probes };
+        }
+      }
+    } catch {
+      // Fallback to synthesized curve
+    }
+  }
+
+  return generateDemoNodeHistory(node, hours);
+}
+
+// ---------------------------------------------------------------------------
+// Realistic Live Simulation Fleet (for standalone preview & showcase)
+// ---------------------------------------------------------------------------
+
+const GiB = 1024 ** 3;
+const TiB = 1024 ** 4;
+const MiB = 1024 ** 2;
+
+function makeSpark(base: number, jitter: number): number[] {
+  return Array.from({ length: 20 }, (_, i) =>
+    Math.max(4, Math.round(base + Math.sin(i * 0.7) * jitter + (Math.random() - 0.5) * jitter))
+  );
+}
+
+export function createDemoFleet(): ProbeNode[] {
+  const now = Date.now();
+  const day = 86400 * 1000;
+  return [
+    {
+      id: 'hkg-01',
+      name: 'Victoria-01',
+      region: 'HKG',
+      regionLabel: '香港 HKG',
+      os: 'Debian 12',
+      arch: 'ARM64',
+      cpuModel: 'Ampere Altra · 4 vCPU',
+      cores: 4,
+      online: true,
+      uptime: 142 * 86400 + 31200,
+      cpu: 18.4,
+      load: [0.42, 0.38, 0.31],
+      memUsed: 1.72 * GiB,
+      memTotal: 4 * GiB,
+      swapUsed: 0,
+      swapTotal: 1 * GiB,
+      diskUsed: 12.4 * GiB,
+      diskTotal: 40 * GiB,
+      netRx: 118.4 * MiB,
+      netTx: 42.8 * MiB,
+      netRxTotal: 540 * GiB,
+      netTxTotal: 280 * GiB,
+      trafficLimit: 2 * TiB,
+      expireAt: now + 28 * day,
+      pingMs: 21,
+      pingHistory: makeSpark(21, 3),
+      packetLoss: 0,
+    },
+    {
+      id: 'hkg-02',
+      name: 'Kowloon-02',
+      region: 'HKG',
+      regionLabel: '香港 HKG',
+      os: 'Ubuntu 24.04',
+      arch: 'x86_64',
+      cpuModel: 'AMD EPYC 9654 · 4 vCPU',
+      cores: 4,
+      online: true,
+      uptime: 89 * 86400 + 14400,
+      cpu: 34.2,
+      load: [0.95, 0.82, 0.76],
+      memUsed: 4.64 * GiB,
+      memTotal: 8 * GiB,
+      swapUsed: 0.12 * GiB,
+      swapTotal: 2 * GiB,
+      diskUsed: 37.6 * GiB,
+      diskTotal: 80 * GiB,
+      netRx: 94.6 * MiB,
+      netTx: 61.2 * MiB,
+      netRxTotal: 710 * GiB,
+      netTxTotal: 390 * GiB,
+      trafficLimit: 4 * TiB,
+      expireAt: now + 14 * day,
+      pingMs: 19,
+      pingHistory: makeSpark(19, 2.5),
+      packetLoss: 0,
+    },
+    {
+      id: 'tyo-01',
+      name: 'Shinagawa-01',
+      region: 'TYO',
+      regionLabel: '东京 TYO',
+      os: 'Debian 12',
+      arch: 'x86_64',
+      cpuModel: 'AMD EPYC 7763 · 4 vCPU',
+      cores: 4,
+      online: true,
+      uptime: 218 * 86400 + 50400,
+      cpu: 14.6,
+      load: [0.31, 0.29, 0.25],
+      memUsed: 2.32 * GiB,
+      memTotal: 8 * GiB,
+      swapUsed: 0,
+      swapTotal: 2 * GiB,
+      diskUsed: 18.2 * GiB,
+      diskTotal: 80 * GiB,
+      netRx: 142.0 * MiB,
+      netTx: 28.4 * MiB,
+      netRxTotal: 420 * GiB,
+      netTxTotal: 220 * GiB,
+      trafficLimit: 2 * TiB,
+      expireAt: now + 21 * day,
+      pingMs: 38,
+      pingHistory: makeSpark(38, 4),
+      packetLoss: 0,
+    },
+    {
+      id: 'tyo-02',
+      name: 'Otemachi-02',
+      region: 'TYO',
+      regionLabel: '东京 TYO',
+      os: 'Alpine 3.20',
+      arch: 'x86_64',
+      cpuModel: 'Intel Xeon Platinum · 2 vCPU',
+      cores: 2,
+      online: true,
+      uptime: 105 * 86400 + 7200,
+      cpu: 27.1,
+      load: [0.54, 0.48, 0.44],
+      memUsed: 1.48 * GiB,
+      memTotal: 4 * GiB,
+      swapUsed: 0,
+      swapTotal: 1 * GiB,
+      diskUsed: 14.5 * GiB,
+      diskTotal: 40 * GiB,
+      netRx: 54.2 * MiB,
+      netTx: 39.8 * MiB,
+      netRxTotal: 310 * GiB,
+      netTxTotal: 295 * GiB,
+      trafficLimit: 2 * TiB,
+      expireAt: now + 42 * day,
+      pingMs: 41,
+      pingHistory: makeSpark(41, 4.5),
+      packetLoss: 0.1,
+    },
+    {
+      id: 'sgp-01',
+      name: 'Jurong-01',
+      region: 'SGP',
+      regionLabel: '新加坡 SGP',
+      os: 'Alpine 3.20',
+      arch: 'ARM64',
+      cpuModel: 'AWS Graviton3 · 2 vCPU',
+      cores: 2,
+      online: true,
+      uptime: 64 * 86400 + 18000,
+      cpu: 23.8,
+      load: [0.46, 0.41, 0.39],
+      memUsed: 2.04 * GiB,
+      memTotal: 4 * GiB,
+      swapUsed: 0,
+      swapTotal: 1 * GiB,
+      diskUsed: 15.2 * GiB,
+      diskTotal: 40 * GiB,
+      netRx: 67.3 * MiB,
+      netTx: 19.5 * MiB,
+      netRxTotal: 310 * GiB,
+      netTxTotal: 180 * GiB,
+      trafficLimit: 1 * TiB,
+      expireAt: now + 19 * day,
+      pingMs: 52,
+      pingHistory: makeSpark(52, 5),
+      packetLoss: 0,
+    },
+    {
+      id: 'lax-01',
+      name: 'Wilshire-01',
+      region: 'LAX',
+      regionLabel: '洛杉矶 LAX',
+      os: 'Ubuntu 24.04',
+      arch: 'x86_64',
+      cpuModel: 'AMD Ryzen 9 7950X · 4 vCPU',
+      cores: 4,
+      online: true,
+      uptime: 310 * 86400 + 9200,
+      cpu: 41.5,
+      load: [1.32, 1.18, 1.05],
+      memUsed: 10.24 * GiB,
+      memTotal: 16 * GiB,
+      swapUsed: 0.4 * GiB,
+      swapTotal: 4 * GiB,
+      diskUsed: 88.0 * GiB,
+      diskTotal: 160 * GiB,
+      netRx: 210.5 * MiB,
+      netTx: 88.1 * MiB,
+      netRxTotal: 1.48 * TiB,
+      netTxTotal: 0.92 * TiB,
+      trafficLimit: 5 * TiB,
+      expireAt: now + 9 * day,
+      pingMs: 136,
+      pingHistory: makeSpark(136, 7),
+      packetLoss: 0.2,
+    },
+    {
+      id: 'lax-02',
+      name: 'CoreSite-02',
+      region: 'LAX',
+      regionLabel: '洛杉矶 LAX',
+      os: 'Debian 12',
+      arch: 'x86_64',
+      cpuModel: 'AMD EPYC 9554 · 2 vCPU',
+      cores: 2,
+      online: true,
+      uptime: 176 * 86400 + 22100,
+      cpu: 19.2,
+      load: [0.38, 0.35, 0.31],
+      memUsed: 1.92 * GiB,
+      memTotal: 4 * GiB,
+      swapUsed: 0,
+      swapTotal: 1 * GiB,
+      diskUsed: 21.0 * GiB,
+      diskTotal: 60 * GiB,
+      netRx: 76.4 * MiB,
+      netTx: 34.2 * MiB,
+      netRxTotal: 620 * GiB,
+      netTxTotal: 410 * GiB,
+      trafficLimit: 3 * TiB,
+      expireAt: now + 53 * day,
+      pingMs: 142,
+      pingHistory: makeSpark(142, 6),
+      packetLoss: 0,
+    },
+    {
+      id: 'fra-01',
+      name: 'Hesse-01',
+      region: 'FRA',
+      regionLabel: '法兰克福 FRA',
+      os: 'Debian 12',
+      arch: 'x86_64',
+      cpuModel: 'AMD Ryzen 9 9950X · 8 vCPU',
+      cores: 8,
+      online: true,
+      uptime: 45 * 86400 + 11200,
+      cpu: 88.6,
+      load: [6.42, 5.88, 5.12],
+      memUsed: 6.12 * GiB,
+      memTotal: 8 * GiB,
+      swapUsed: 0.85 * GiB,
+      swapTotal: 2 * GiB,
+      diskUsed: 50.4 * GiB,
+      diskTotal: 80 * GiB,
+      netRx: 284.7 * MiB,
+      netTx: 112.0 * MiB,
+      netRxTotal: 1.12 * TiB,
+      netTxTotal: 0.68 * TiB,
+      trafficLimit: 2 * TiB,
+      expireAt: now + 5 * day,
+      pingMs: 162,
+      pingHistory: makeSpark(162, 9),
+      packetLoss: 0.4,
+    },
+  ];
+}
+
+function stepDemoFleet(prev: ProbeNode[]): ProbeNode[] {
+  return prev.map((node) => {
+    if (!node.online) return node;
+    const isHot = node.id === 'fra-01';
+    const cpuDelta = (Math.random() - 0.48) * (isHot ? 4.2 : 5.6);
+    const nextCpu = isHot
+      ? Math.min(96, Math.max(81, node.cpu + cpuDelta))
+      : Math.min(76, Math.max(6, node.cpu + cpuDelta));
+
+    const memRatio = node.memUsed / node.memTotal;
+    const nextMemRatio = Math.min(0.94, Math.max(0.18, memRatio + (Math.random() - 0.5) * 0.014));
+    const nextMemUsed = nextMemRatio * node.memTotal;
+
+    const rxFactor = 0.86 + Math.random() * 0.28;
+    const txFactor = 0.85 + Math.random() * 0.3;
+    const nextRx = Math.max(1.2 * MiB, node.netRx * rxFactor);
+    const nextTx = Math.max(0.8 * MiB, node.netTx * txFactor);
+
+    const basePing =
+      node.region === 'HKG'
+        ? 20
+        : node.region === 'TYO'
+          ? 39
+          : node.region === 'SGP'
+            ? 52
+            : node.region === 'LAX'
+              ? 138
+              : 162;
+    const nextPing = Math.max(8, Math.round(basePing + (Math.random() - 0.46) * 8));
+
+    return {
+      ...node,
+      uptime: node.uptime + 2,
+      cpu: Number(nextCpu.toFixed(1)),
+      memUsed: nextMemUsed,
+      netRx: nextRx,
+      netTx: nextTx,
+      netRxTotal: node.netRxTotal + nextRx * 2,
+      netTxTotal: node.netTxTotal + nextTx * 2,
+      pingMs: nextPing,
+      pingHistory: [...node.pingHistory.slice(-19), nextPing],
+    };
+  });
+}
+
+function generateDemoNodeHistory(node: ProbeNode, hours: number): NodeMetricsDetail {
+  const count = 60;
+  const now = Date.now();
+  const stepMs = (hours * 3600 * 1000) / count;
+  const baseMemPct = (node.memUsed / Math.max(1, node.memTotal)) * 100;
+
+  const metrics: MetricSample[] = Array.from({ length: count }, (_, idx) => {
+    const ts = now - (count - 1 - idx) * stepMs;
+    const wave = Math.sin(idx * 0.22) * 11 + Math.cos(idx * 0.09) * 6;
+    const cpu = Math.min(98, Math.max(4, node.cpu + wave + (Math.random() - 0.5) * 5));
+    const memPct = Math.min(
+      96,
+      Math.max(15, baseMemPct + Math.sin(idx * 0.11) * 4 + (Math.random() - 0.5) * 1.8)
+    );
+    return {
+      ts,
+      cpu: Number(cpu.toFixed(1)),
+      memPct: Number(memPct.toFixed(1)),
+      netRx: Math.max(0.5 * MiB, node.netRx * (0.65 + Math.sin(idx * 0.3) * 0.25 + Math.random() * 0.2)),
+      netTx: Math.max(0.3 * MiB, node.netTx * (0.65 + Math.cos(idx * 0.25) * 0.25 + Math.random() * 0.2)),
+    };
+  });
+
+  const base = node.pingMs;
+  const makeCarrier = (
+    id: string,
+    name: string,
+    color: string,
+    offset: number,
+    lossPct: number
+  ): PingCarrierSeries => {
+    const points = Array.from({ length: count }, (_, idx) => {
+      const ts = now - (count - 1 - idx) * stepMs;
+      const dropped = Math.random() * 100 < lossPct * 0.6;
+      if (dropped) return { ts, ms: null };
+      const val = Math.max(
+        6,
+        Math.round(base + offset + Math.sin(idx * 0.19 + offset) * 5 + (Math.random() - 0.45) * 4)
+      );
+      return { ts, ms: val };
+    });
+    return {
+      id,
+      name,
+      color,
+      lossPct,
+      currentMs: base + offset,
+      points,
+    };
+  };
+
+  return {
+    nodeId: node.id,
+    hours,
+    metrics,
+    probes: [
+      makeCarrier('ct', '电信 CT · TCP', '#67e8f9', 0, node.packetLoss),
+      makeCarrier('cu', '联通 CU · TCP', '#fbbf24', 4, Number((node.packetLoss * 0.5).toFixed(1))),
+      makeCarrier('cm', '移动 CM · TCP', '#c084fc', 9, Number((node.packetLoss + 0.1).toFixed(1))),
+    ],
+  };
+}

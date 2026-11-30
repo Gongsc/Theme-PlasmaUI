@@ -1,0 +1,31 @@
+{
+  "name": "plasma-probe-theme",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Minimalist server monitoring probe theme powered by @cruxgarden/plasma-ui with 6 presets (Lumen, Studio, Slate, Aqua, Neon, Entropy)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "pack:theme": "pnpm build && tar -czf plasma-probe.tar.gz -s '|^|plasma-probe/|' theme.json preview.png dist"
+  },
+  "dependencies": {
+    "@cruxgarden/plasma-ui": "^0.8.0",
+    "@phosphor-icons/react": "^2.1.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "~5.7.2",
+    "vite": "^6.2.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & Release Artifacts
+dist/
+*.tar.gz
+*.tsbuildinfo
+
+# Logs & OS
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
