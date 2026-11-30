@@ -9,7 +9,7 @@ import {
   getNodeSeverity,
 } from '../utils/format';
 import { PlasmaSurface } from './PlasmaSurface';
-import { Sparkline } from './Sparkline';
+import { LatencyLossBar } from './LatencyLossBar';
 
 interface NodeCardProps {
   node: ProbeNode;
@@ -60,13 +60,6 @@ export const NodeCard: React.FC<NodeCardProps> = ({
     if (pct >= 72) return 'pp-meter-fill pp-meter-fill--warn';
     return 'pp-meter-fill';
   };
-
-  const sparkColor =
-    severity === 'critical'
-      ? '#fbbf24'
-      : severity === 'offline'
-        ? '#f87171'
-        : 'var(--pp-accent)';
 
   const handleClick = () => {
     if (draggedRef.current) {
@@ -173,6 +166,13 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         </div>
       </div>
 
+      <LatencyLossBar
+        online={node.online}
+        pingMs={node.pingMs}
+        packetLoss={node.packetLoss}
+        blocks={node.blockHistory}
+      />
+
       <footer className="pp-node-foot">
         <div className="pp-rates pp-mono">
           <span>
@@ -185,17 +185,12 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         </div>
 
         <div className="pp-foot-right">
-          <div className="pp-ping-box">
-            <Sparkline points={node.pingHistory} color={sparkColor} width={38} height={14} />
-            <span className="pp-ping-ms pp-mono">{node.pingMs}ms</span>
-          </div>
-
           <span
             className={`pp-quota-pill pp-mono ${expiry?.urgent ? 'pp-quota-pill--urgent' : ''}`}
           >
             {formatBytesCompact(totalTraffic)}
-            {node.trafficLimit ? `/${formatBytesCompact(node.trafficLimit)}` : ''}
-            {expiry ? `·${expiry.text}` : ''}
+            {node.trafficLimit ? ` / ${formatBytesCompact(node.trafficLimit)}` : ''}
+            {expiry ? ` · ${expiry.text}` : ''}
           </span>
         </div>
       </footer>

@@ -69,6 +69,12 @@ export interface ThemeCustomConfig {
   render_engine: RenderEngineMode;
 }
 
+export interface TelemetryBlockPoint {
+  ts: number; // unix ms
+  pingMs: number;
+  lossPct: number;
+}
+
 export interface ProbeNode {
   id: string;
   name: string;
@@ -95,8 +101,9 @@ export interface ProbeNode {
   trafficLimit?: number; // bytes (optional monthly quota)
   expireAt?: number; // unix ms timestamp
   pingMs: number; // median/current ping ms
-  pingHistory: number[]; // recent 20 sparkline points
+  pingHistory: number[]; // recent 18 sparkline points
   packetLoss: number; // 0 - 100 %
+  blockHistory: TelemetryBlockPoint[]; // recent 18 blocks for latency & packet loss
 }
 
 export interface MetricSample {

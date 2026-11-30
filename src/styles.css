@@ -147,6 +147,9 @@ input {
   border-radius: 23px;
   padding: 7px 14px;
   flex-wrap: wrap;
+  background: rgba(6, 16, 24, 0.84);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .pp-nav-brand {
@@ -697,6 +700,169 @@ input {
 }
 
 /* Card Footer */
+/* --------------------------------------------------------------------------
+ * Dual Latency & Packet Loss 18-Block Bar + 0ms Instant Tooltip
+ * -------------------------------------------------------------------------- */
+
+.pp-latloss-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 10px 0 11px;
+  border-top: 1px solid rgba(238, 244, 246, 0.08);
+}
+
+.pp-latloss-col {
+  min-width: 0;
+}
+
+.pp-latloss-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.pp-latloss-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.77rem;
+  color: rgba(238, 244, 246, 0.56);
+}
+
+.pp-latloss-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2.5px;
+  white-space: nowrap;
+}
+
+.pp-latloss-readout strong {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: rgba(238, 244, 246, 0.88);
+}
+
+.pp-latloss-readout small {
+  font-size: 0.72rem;
+  color: rgba(238, 244, 246, 0.52);
+}
+
+.pp-cell-strip {
+  display: grid;
+  grid-template-columns: repeat(18, minmax(0, 1fr));
+  gap: 2.5px;
+}
+
+.pp-cell {
+  display: block;
+  height: 13px;
+  border-radius: 2.5px;
+  cursor: crosshair;
+  outline: none;
+  transition: transform 0.08s ease, filter 0.08s ease, box-shadow 0.08s ease;
+}
+
+.pp-cell--good {
+  background-color: #22bc66;
+}
+
+.pp-cell--warn {
+  background-color: #dfab11;
+}
+
+.pp-cell--crit {
+  background-color: #ef4444;
+}
+
+.pp-cell--offline {
+  background-color: rgba(148, 163, 184, 0.24);
+}
+
+.pp-cell:hover,
+.pp-cell:focus-visible,
+.pp-cell--active {
+  transform: scaleY(1.24);
+  filter: brightness(1.18);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.82);
+  z-index: 2;
+}
+
+/* 0ms Zero-Delay Floating Tooltip */
+.pp-cell-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  background: rgba(10, 18, 27, 0.96);
+  border: 1px solid rgba(238, 244, 246, 0.22);
+  border-radius: 8px;
+  padding: 5px 9px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  white-space: nowrap;
+}
+
+.pp-cell-tooltip::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  background: rgba(10, 18, 27, 0.96);
+  border-right: 1px solid rgba(238, 244, 246, 0.22);
+  border-bottom: 1px solid rgba(238, 244, 246, 0.22);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.pp-cell-tooltip--below {
+  transform: translate(-50%, 0);
+}
+
+.pp-cell-tooltip--below::after {
+  bottom: auto;
+  top: -5px;
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 1px solid rgba(238, 244, 246, 0.22);
+  border-top: 1px solid rgba(238, 244, 246, 0.22);
+}
+
+.pp-cell-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  line-height: 1.25;
+}
+
+.pp-cell-tooltip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.pp-cell-tooltip-name {
+  color: rgba(238, 244, 246, 0.65);
+}
+
+.pp-cell-tooltip-val {
+  color: #eef4f6;
+  font-weight: 600;
+}
+
+.pp-cell-tooltip-time {
+  margin-top: 2px;
+  font-size: 0.68rem;
+  color: rgba(238, 244, 246, 0.48);
+  text-align: center;
+}
+
 .pp-node-foot {
   display: flex;
   align-items: center;

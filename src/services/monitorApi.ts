@@ -7,6 +7,7 @@ import type {
   ProbeNode,
   RenderEngineMode,
   SiteInfo,
+  TelemetryBlockPoint,
   ThemeCustomConfig,
 } from '../types';
 import { PRESET_ORDER } from '../presets';
@@ -111,8 +112,22 @@ export function normalizeApiNode(raw: Record<string, unknown>, prev?: ProbeNode)
     1,
     Math.round(asNumber(stats.ping ?? stats.ping_ms ?? raw.ping ?? prev?.pingMs, 28))
   );
+  const packetLoss = Math.max(0, asNumber(stats.loss ?? raw.loss ?? prev?.packetLoss, 0));
   const prevHistory = prev?.pingHistory ?? Array.from({ length: 18 }, () => pingMs);
-  const pingHistory = [...prevHistory.slice(-19), pingMs];
+  const pingHistory = [...prevHistory.slice(-17), pingMs];
+
+  const nowTs = Date.now();
+  const prevBlocks: TelemetryBlockPoint[] =
+    prev?.blockHistory ??
+    Array.from({ length: 17 }, (_, idx) => ({
+      ts: nowTs - (17 - idx) * 2000,
+      pingMs,
+      lossPct: packetLoss,
+    }));
+  const blockHistory: TelemetryBlockPoint[] = [
+    ...prevBlocks.slice(-17),
+    { ts: nowTs, pingMs, lossPct: packetLoss },
+  ];
 
   const rawExpire = raw.expire_at ?? raw.expired_at ?? raw.billing_end;
   const expireAt =
@@ -151,7 +166,8 @@ export function normalizeApiNode(raw: Record<string, unknown>, prev?: ProbeNode)
     expireAt: Number.isFinite(expireAt) ? expireAt : undefined,
     pingMs,
     pingHistory,
-    packetLoss: asNumber(stats.loss ?? raw.loss, 0),
+    packetLoss,
+    blockHistory,
   };
 }
 
@@ -426,9 +442,32 @@ const TiB = 1024 ** 4;
 const MiB = 1024 ** 2;
 
 function makeSpark(base: number, jitter: number): number[] {
-  return Array.from({ length: 20 }, (_, i) =>
+  return Array.from({ length: 18 }, (_, i) =>
     Math.max(4, Math.round(base + Math.sin(i * 0.7) * jitter + (Math.random() - 0.5) * jitter))
   );
+}
+
+function makeBlocks(
+  now: number,
+  basePing: number,
+  jitter: number,
+  avgLoss: number
+): TelemetryBlockPoint[] {
+  return Array.from({ length: 18 }, (_, i) => {
+    const pingMs = Math.max(
+      4,
+      Math.round(basePing + Math.sin(i * 0.65) * jitter + (Math.random() - 0.48) * jitter)
+    );
+    let lossPct = 0;
+    if (avgLoss > 0 && (i % 6 === 4 || Math.random() < avgLoss * 0.35)) {
+      lossPct = Number((avgLoss * (0.8 + Math.random() * 1.8)).toFixed(1));
+    }
+    return {
+      ts: now - (17 - i) * 2000,
+      pingMs,
+      lossPct,
+    };
+  });
 }
 
 export function createDemoFleet(): ProbeNode[] {
@@ -463,6 +502,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 21,
       pingHistory: makeSpark(21, 3),
       packetLoss: 0,
+      blockHistory: makeBlocks(now, 21, 3, 0),
     },
     {
       id: 'hkg-02',
@@ -492,6 +532,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 19,
       pingHistory: makeSpark(19, 2.5),
       packetLoss: 0,
+      blockHistory: makeBlocks(now, 19, 2.5, 0),
     },
     {
       id: 'tyo-01',
@@ -521,6 +562,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 38,
       pingHistory: makeSpark(38, 4),
       packetLoss: 0,
+      blockHistory: makeBlocks(now, 38, 4, 0),
     },
     {
       id: 'tyo-02',
@@ -549,7 +591,8 @@ export function createDemoFleet(): ProbeNode[] {
       expireAt: now + 42 * day,
       pingMs: 41,
       pingHistory: makeSpark(41, 4.5),
-      packetLoss: 0.1,
+      packetLoss: 0,
+      blockHistory: makeBlocks(now, 41, 4.5, 0),
     },
     {
       id: 'sgp-01',
@@ -579,6 +622,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 52,
       pingHistory: makeSpark(52, 5),
       packetLoss: 0,
+      blockHistory: makeBlocks(now, 52, 5, 0),
     },
     {
       id: 'lax-01',
@@ -605,9 +649,10 @@ export function createDemoFleet(): ProbeNode[] {
       netTxTotal: 0.92 * TiB,
       trafficLimit: 5 * TiB,
       expireAt: now + 9 * day,
-      pingMs: 136,
-      pingHistory: makeSpark(136, 7),
-      packetLoss: 0.2,
+      pingMs: 138,
+      pingHistory: makeSpark(138, 7),
+      packetLoss: 0,
+      blockHistory: makeBlocks(now, 138, 7, 0),
     },
     {
       id: 'lax-02',
@@ -637,6 +682,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 142,
       pingHistory: makeSpark(142, 6),
       packetLoss: 0,
+      blockHistory: makeBlocks(now, 142, 6, 0),
     },
     {
       id: 'fra-01',
@@ -663,14 +709,16 @@ export function createDemoFleet(): ProbeNode[] {
       netTxTotal: 0.68 * TiB,
       trafficLimit: 2 * TiB,
       expireAt: now + 5 * day,
-      pingMs: 162,
-      pingHistory: makeSpark(162, 9),
-      packetLoss: 0.4,
+      pingMs: 178,
+      pingHistory: makeSpark(178, 12),
+      packetLoss: 0.8,
+      blockHistory: makeBlocks(now, 178, 12, 0.8),
     },
   ];
 }
 
 function stepDemoFleet(prev: ProbeNode[]): ProbeNode[] {
+  const nowTs = Date.now();
   return prev.map((node) => {
     if (!node.online) return node;
     const isHot = node.id === 'fra-01';
@@ -697,8 +745,19 @@ function stepDemoFleet(prev: ProbeNode[]): ProbeNode[] {
             ? 52
             : node.region === 'LAX'
               ? 138
-              : 162;
-    const nextPing = Math.max(8, Math.round(basePing + (Math.random() - 0.46) * 8));
+              : 178;
+    const jitter = isHot ? 18 : 8;
+    const nextPing = Math.max(8, Math.round(basePing + (Math.random() - 0.46) * jitter));
+    const sampleLoss = isHot && Math.random() < 0.28 ? Number((Math.random() * 3.2 + 0.4).toFixed(1)) : 0;
+    const nextBlockHistory: TelemetryBlockPoint[] = [
+      ...node.blockHistory.slice(-17),
+      { ts: nowTs, pingMs: nextPing, lossPct: sampleLoss },
+    ];
+    const avgLoss = Number(
+      (
+        nextBlockHistory.reduce((acc, b) => acc + b.lossPct, 0) / nextBlockHistory.length
+      ).toFixed(1)
+    );
 
     return {
       ...node,
@@ -710,7 +769,9 @@ function stepDemoFleet(prev: ProbeNode[]): ProbeNode[] {
       netRxTotal: node.netRxTotal + nextRx * 2,
       netTxTotal: node.netTxTotal + nextTx * 2,
       pingMs: nextPing,
-      pingHistory: [...node.pingHistory.slice(-19), nextPing],
+      pingHistory: [...node.pingHistory.slice(-17), nextPing],
+      packetLoss: avgLoss,
+      blockHistory: nextBlockHistory,
     };
   });
 }

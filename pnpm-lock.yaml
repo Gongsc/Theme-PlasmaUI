@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       '@cruxgarden/plasma-ui':
-        specifier: latest
+        specifier: ^0.8.0
         version: 0.8.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@phosphor-icons/react':
         specifier: ^2.1.7
