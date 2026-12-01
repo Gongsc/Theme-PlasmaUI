@@ -1,7 +1,7 @@
 {
   "name": "plasma-probe-theme",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "license": "GPL-3.0-only",
   "description": "Minimalist server monitoring probe theme powered by @cruxgarden/plasma-ui with 6 presets (Lumen, Studio, Slate, Aqua, Neon, Entropy)",
   "type": "module",
