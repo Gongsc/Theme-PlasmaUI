@@ -30,3 +30,10 @@ pnpm pack:theme
 ```
 
 在极简探针 Hub 端，可将解压后的 `plasma-probe/` 目录放入 `--themes` 目录（包含 `theme.json`、`preview.png` 与 `dist/index.html`），或在管理后台通过主题安装接口导入。
+
+## 开源协议
+
+本项目基于 [GNU General Public License v3.0 (GPL-3.0)](./LICENSE) 协议开源。
+
+Copyright (C) 2026 gongsichao
+
