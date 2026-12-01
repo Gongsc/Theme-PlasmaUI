@@ -73,12 +73,16 @@ function asNumber(val: unknown, fallback = 0): number {
  * as well as compatible community probe schemas (Komari / Nezha style keys).
  */
 export function normalizeApiNode(raw: Record<string, unknown>, prev?: ProbeNode): ProbeNode {
-  const stats = (raw.stats ?? raw.status ?? raw.metrics ?? raw) as Record<string, unknown>;
+  const stats = (raw.metrics ?? raw.stats ?? raw.status ?? raw) as Record<string, unknown>;
   const id = String(raw.id ?? raw.uuid ?? raw.name ?? Math.random().toString(36).slice(2));
   const name = String(raw.name ?? raw.host ?? `Node-${id.slice(0, 4)}`);
-  const rawGroup = String(raw.group ?? raw.region ?? raw.country ?? raw.location ?? '');
+
+  const operatorGroup = typeof raw.group === 'string' ? raw.group.trim() : '';
+  const countryCode = typeof raw.country === 'string' ? raw.country.trim() : '';
   const inferredFromName = name.includes('·') ? name.split('·')[0].trim() : name.split('-')[0].trim();
-  const regionInfo = normalizeRegionCode(rawGroup || inferredFromName);
+  const regionInfo = operatorGroup
+    ? { code: operatorGroup, label: operatorGroup }
+    : normalizeRegionCode(countryCode || String(raw.region ?? raw.location ?? '') || inferredFromName);
 
   const online =
     typeof raw.online === 'boolean'
@@ -95,60 +99,85 @@ export function normalizeApiNode(raw: Record<string, unknown>, prev?: ProbeNode)
   const diskTotal = asNumber(stats.disk_total ?? raw.disk_total, 80 * 1024 ** 3);
   const diskUsed = asNumber(stats.disk_used ?? raw.disk_used, 0);
 
-  const netRx = asNumber(stats.net_rx ?? stats.net_in_speed ?? raw.net_rx, 0);
-  const netTx = asNumber(stats.net_tx ?? stats.net_out_speed ?? raw.net_tx, 0);
-  const netRxTotal = asNumber(stats.net_rx_total ?? stats.net_in_transfer ?? raw.net_rx_total, 0);
-  const netTxTotal = asNumber(stats.net_tx_total ?? stats.net_out_transfer ?? raw.net_tx_total, 0);
+  const netRx = online ? asNumber(stats.net_rx ?? stats.net_in_speed ?? raw.net_rx, 0) : 0;
+  const netTx = online ? asNumber(stats.net_tx ?? stats.net_out_speed ?? raw.net_tx, 0) : 0;
+
+  // Prefer monthly traffic figures (`month_rx`/`month_tx`) from Monitor Hub when traffic_limit is set,
+  // falling back to lifetime `total_rx`/`total_tx` or `net_rx_total`/`net_tx_total`.
+  const hasMonth = raw.month_rx != null || raw.month_tx != null;
+  const netRxTotal = hasMonth
+    ? asNumber(raw.month_rx ?? stats.month_rx, 0)
+    : asNumber(raw.total_rx ?? stats.total_rx ?? stats.net_rx_total ?? raw.net_rx_total, 0);
+  const netTxTotal = hasMonth
+    ? asNumber(raw.month_tx ?? stats.month_tx, 0)
+    : asNumber(raw.total_tx ?? stats.total_tx ?? stats.net_tx_total ?? raw.net_tx_total, 0);
 
   const loadArr = Array.isArray(stats.load)
     ? stats.load
     : [stats.load1 ?? 0, stats.load5 ?? 0, stats.load15 ?? 0];
   const load: [number, number, number] = [
-    asNumber(loadArr[0], 0.2),
-    asNumber(loadArr[1], 0.18),
-    asNumber(loadArr[2], 0.15),
+    asNumber(loadArr[0], 0),
+    asNumber(loadArr[1], 0),
+    asNumber(loadArr[2], 0),
   ];
 
-  const pingMs = Math.max(
-    1,
-    Math.round(asNumber(stats.ping ?? stats.ping_ms ?? raw.ping ?? prev?.pingMs, 28))
-  );
-  const packetLoss = Math.max(0, asNumber(stats.loss ?? raw.loss ?? prev?.packetLoss, 0));
+  // Preserve previously synced ping/loss blockHistory from `/api/nodes/:id/metrics?series=ping`
+  const hasInlinePing = stats.ping != null || stats.ping_ms != null || raw.ping != null;
+  const pingMs = hasInlinePing
+    ? Math.max(1, Math.round(asNumber(stats.ping ?? stats.ping_ms ?? raw.ping, 0)))
+    : (prev?.pingMs ?? 0);
+  const packetLoss =
+    stats.loss != null || raw.loss != null
+      ? Math.max(0, asNumber(stats.loss ?? raw.loss, 0))
+      : (prev?.packetLoss ?? 0);
+
   const prevHistory = prev?.pingHistory ?? Array.from({ length: 18 }, () => pingMs);
-  const pingHistory = [...prevHistory.slice(-17), pingMs];
+  const pingHistory = hasInlinePing ? [...prevHistory.slice(-17), pingMs] : prevHistory;
 
   const nowTs = Date.now();
-  const prevBlocks: TelemetryBlockPoint[] =
+  const blockHistory: TelemetryBlockPoint[] =
     prev?.blockHistory ??
-    Array.from({ length: 17 }, (_, idx) => ({
-      ts: nowTs - (17 - idx) * 2000,
+    Array.from({ length: 18 }, (_, idx) => ({
+      ts: nowTs - (17 - idx) * 60000,
       pingMs,
       lossPct: packetLoss,
     }));
-  const blockHistory: TelemetryBlockPoint[] = [
-    ...prevBlocks.slice(-17),
-    { ts: nowTs, pingMs, lossPct: packetLoss },
-  ];
 
-  const rawExpire = raw.expire_at ?? raw.expired_at ?? raw.billing_end;
-  const expireAt =
-    typeof rawExpire === 'number'
-      ? rawExpire < 1e12
-        ? rawExpire * 1000
-        : rawExpire
-      : typeof rawExpire === 'string' && rawExpire
-        ? Date.parse(rawExpire)
-        : undefined;
+  // Monitor Hub supplies `expires_in` (days on billing calendar) and `expires_at` ("YYYY-MM-DD")
+  let expireAt: number | undefined;
+  if (typeof raw.expires_in === 'number' && Number.isFinite(raw.expires_in)) {
+    expireAt = Date.now() + raw.expires_in * 86400000;
+  } else {
+    const rawExpire = raw.expires_at ?? raw.expire_at ?? raw.expired_at ?? raw.billing_end;
+    expireAt =
+      typeof rawExpire === 'number'
+        ? rawExpire < 1e12
+          ? rawExpire * 1000
+          : rawExpire
+        : typeof rawExpire === 'string' && rawExpire
+          ? Date.parse(rawExpire)
+          : undefined;
+  }
+
+  const rawCpuName = raw.cpu_name ?? raw.cpu_model;
+  const rawCores = asNumber(raw.cpu_cores ?? raw.cores, 0);
+  const cpuModel = rawCpuName
+    ? `${String(rawCpuName)}${rawCores > 0 ? ` · ${rawCores}C` : ''}`
+    : rawCores > 0
+      ? `${rawCores} vCPU`
+      : undefined;
+
+  const limitNum = asNumber(raw.traffic_limit, 0);
 
   return {
     id,
     name,
     region: regionInfo.code,
     regionLabel: regionInfo.label,
-    os: String(raw.os ?? stats.os ?? 'Debian 12'),
+    os: String(raw.os ?? stats.os ?? 'Linux'),
     arch: String(raw.arch ?? stats.arch ?? 'x86_64'),
-    cpuModel: raw.cpu_model ? String(raw.cpu_model) : undefined,
-    cores: raw.cores ? asNumber(raw.cores) : undefined,
+    cpuModel,
+    cores: rawCores > 0 ? rawCores : undefined,
     online,
     uptime: asNumber(stats.uptime ?? raw.uptime, 0),
     cpu,
@@ -163,7 +192,7 @@ export function normalizeApiNode(raw: Record<string, unknown>, prev?: ProbeNode)
     netTx,
     netRxTotal,
     netTxTotal,
-    trafficLimit: raw.traffic_limit ? asNumber(raw.traffic_limit) : undefined,
+    trafficLimit: limitNum > 0 ? limitNum : undefined,
     expireAt: Number.isFinite(expireAt) ? expireAt : undefined,
     pingMs,
     pingHistory,
@@ -186,15 +215,15 @@ export async function fetchSiteAndConfig(): Promise<{
   let config: ThemeCustomConfig = { ...DEFAULT_CONFIG };
 
   try {
-    const meRes = await fetch('./api/me', { headers: { Accept: 'application/json' } });
+    const meRes = await fetch('/api/me', { headers: { Accept: 'application/json' } });
     const ct = meRes.headers.get('content-type') ?? '';
     if (meRes.ok && ct.includes('application/json')) {
       const data = (await meRes.json()) as Record<string, unknown>;
       site = {
         siteName: String(data.site_name ?? data.title ?? 'PlasmaProbe'),
-        loggedIn: Boolean(data.logged_in ?? data.authenticated ?? false),
-        publicEnabled: Boolean(data.public ?? data.public_enabled ?? true),
-        retentionDays: asNumber(data.retention_days ?? data.history_days, 7),
+        loggedIn: Boolean(data.authed ?? data.logged_in ?? data.authenticated ?? false),
+        publicEnabled: Boolean(data.public_page ?? data.public ?? data.public_enabled ?? true),
+        retentionDays: asNumber(data.history_days ?? data.retention_days, 7),
         isLiveDemo: false,
       };
     }
@@ -203,7 +232,7 @@ export async function fetchSiteAndConfig(): Promise<{
   }
 
   try {
-    const cfgRes = await fetch('./api/themes/plasma-probe/config', {
+    const cfgRes = await fetch('/api/themes/plasma-probe/config', {
       headers: { Accept: 'application/json' },
     });
     const ct = cfgRes.headers.get('content-type') ?? '';
@@ -240,7 +269,7 @@ export async function fetchSiteAndConfig(): Promise<{
 
 export async function fetchInitialNodes(): Promise<{ nodes: ProbeNode[]; isLiveDemo: boolean }> {
   try {
-    const res = await fetch('./api/nodes', { headers: { Accept: 'application/json' } });
+    const res = await fetch('/api/nodes', { headers: { Accept: 'application/json' } });
     const ct = res.headers.get('content-type') ?? '';
     if (res.ok && ct.includes('application/json')) {
       const payload = (await res.json()) as unknown;
@@ -312,7 +341,7 @@ export function subscribeLiveSnapshots(
     if (disposed) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const supportsGzip = 'DecompressionStream' in window;
-    const url = `${proto}//${window.location.host}${window.location.pathname.replace(/\/[^/]*$/, '')}/api/ws${supportsGzip ? '?gzip' : ''}`;
+    const url = `${proto}//${window.location.host}/api/ws${supportsGzip ? '?gzip' : ''}`;
 
     onWsState('reconnecting');
     ws = new WebSocket(url);
@@ -361,8 +390,99 @@ export function subscribeLiveSnapshots(
 
   connect();
 
+  // Polite background 1h ping-block hydrator for real Monitor Hub deployments
+  // (max 2 concurrent requests to respect Monitor Hub's `HISTORY_SLOTS = 4` gate).
+  let pingSyncDisposed = false;
+  const hydrateHubPingBlocks = async () => {
+    let targetIds: string[] = [];
+    onSnapshot((prev) => {
+      targetIds = prev.filter((n) => n.online).map((n) => n.id);
+      return prev;
+    });
+
+    const concurrency = 2;
+    for (let i = 0; i < targetIds.length; i += concurrency) {
+      if (pingSyncDisposed || disposed) return;
+      const batch = targetIds.slice(i, i + concurrency);
+      await Promise.all(
+        batch.map(async (nodeId) => {
+          try {
+            const res = await fetch(
+              `/api/nodes/${encodeURIComponent(nodeId)}/metrics?hours=1&points=60&series=ping`,
+              { headers: { Accept: 'application/json' } }
+            );
+            if (!res.ok) return;
+            const data = (await res.json()) as Record<string, unknown>;
+            const rawPing = (data.ping ?? []) as Array<Record<string, unknown>>;
+            if (!Array.isArray(rawPing) || rawPing.length === 0) return;
+
+            // Group samples by timestamp bucket across configured probes
+            const byTs = new Map<number, { lats: number[]; losses: number[] }>();
+            for (const row of rawPing) {
+              const tsSec = asNumber(row.ts, 0);
+              const tsMs = tsSec < 1e12 ? tsSec * 1000 : tsSec;
+              const bucket = byTs.get(tsMs) ?? { lats: [], losses: [] };
+              if (row.latency != null) bucket.lats.push(asNumber(row.latency, 0));
+              bucket.losses.push(asNumber(row.loss, row.latency == null ? 100 : 0));
+              byTs.set(tsMs, bucket);
+            }
+
+            const sortedBuckets = Array.from(byTs.entries())
+              .sort((a, b) => a[0] - b[0])
+              .slice(-18);
+            if (sortedBuckets.length === 0) return;
+
+            const blocks: TelemetryBlockPoint[] = sortedBuckets.map(([ts, b]) => {
+              const avgLat =
+                b.lats.length > 0
+                  ? Math.round(b.lats.reduce((s, v) => s + v, 0) / b.lats.length)
+                  : 0;
+              const avgLoss =
+                b.losses.length > 0
+                  ? Number((b.losses.reduce((s, v) => s + v, 0) / b.losses.length).toFixed(1))
+                  : 0;
+              return { ts, pingMs: avgLat, lossPct: avgLoss };
+            });
+
+            const lossMap = (data.loss ?? {}) as Record<string, number>;
+            const lossVals = Object.values(lossMap).filter((v) => typeof v === 'number');
+            const windowLoss =
+              lossVals.length > 0
+                ? Number((lossVals.reduce((s, v) => s + v, 0) / lossVals.length).toFixed(1))
+                : blocks[blocks.length - 1].lossPct;
+
+            const latestNonZero = [...blocks].reverse().find((b) => b.pingMs > 0);
+            const currentPing = latestNonZero ? latestNonZero.pingMs : 0;
+
+            onSnapshot((prev) =>
+              prev.map((n) =>
+                n.id === nodeId
+                  ? {
+                      ...n,
+                      pingMs: currentPing,
+                      packetLoss: windowLoss,
+                      pingHistory: blocks.map((b) => b.pingMs || currentPing),
+                      blockHistory: blocks,
+                    }
+                  : n
+              )
+            );
+          } catch {
+            // Ignore transient fetch errors
+          }
+        })
+      );
+    }
+  };
+
+  const initialHydrateTimer = window.setTimeout(hydrateHubPingBlocks, 250);
+  const periodicHydrateTimer = window.setInterval(hydrateHubPingBlocks, 60000);
+
   return () => {
     disposed = true;
+    pingSyncDisposed = true;
+    window.clearTimeout(initialHydrateTimer);
+    window.clearInterval(periodicHydrateTimer);
     if (retryTimer) window.clearTimeout(retryTimer);
     ws?.close();
   };
@@ -376,7 +496,7 @@ export async function fetchNodeHistory(
   if (!isLiveDemo) {
     try {
       const res = await fetch(
-        `./api/nodes/${encodeURIComponent(node.id)}/metrics?hours=${hours}&points=72`,
+        `/api/nodes/${encodeURIComponent(node.id)}/metrics?hours=${hours}&points=96`,
         { headers: { Accept: 'application/json' } }
       );
       const ct = res.headers.get('content-type') ?? '';
@@ -399,36 +519,68 @@ export async function fetchNodeHistory(
           };
         });
 
-        const palette = ['#67e8f9', '#fbbf24', '#c084fc', '#34d399'];
-        const rawProbes = (data.probes ?? []) as Array<Record<string, unknown>>;
+        const palette = ['#67e8f9', '#fbbf24', '#c084fc', '#34d399', '#f472b6'];
         const lossMap = (data.loss ?? {}) as Record<string, number>;
-        const probes: PingCarrierSeries[] = rawProbes.map((p, idx) => {
-          const pid = String(p.id ?? idx);
-          const pts = ((p.points ?? p.samples ?? []) as Array<Record<string, unknown>>).map(
-            (pt) => {
-              const t = asNumber(pt.ts ?? pt.time, Date.now());
-              const msVal = pt.ms ?? pt.rtt ?? pt.latency;
-              return {
-                ts: t < 1e12 ? t * 1000 : t,
-                ms: msVal == null ? null : asNumber(msVal, 0),
-              };
-            }
-          );
-          const validPts = pts.filter((pt) => pt.ms != null);
-          const latest = validPts.length > 0 ? (validPts[validPts.length - 1].ms ?? 0) : node.pingMs;
-          return {
-            id: pid,
-            name: String(p.name ?? `Probe ${idx + 1}`),
-            color: palette[idx % palette.length],
-            lossPct: asNumber(lossMap[pid] ?? p.loss, 0),
-            currentMs: Math.round(latest),
-            points: pts,
-          };
-        });
+        let probes: PingCarrierSeries[] = [];
 
-        if (metrics.length > 0 || probes.length > 0) {
-          return { nodeId: node.id, hours, metrics, probes };
+        // Monitor Hub native schema: `ping` flat array of `{ task_id, ts, latency, loss }` + `probes` Record<id, name>
+        if (Array.isArray(data.ping) && data.ping.length > 0) {
+          const rawPing = data.ping as Array<Record<string, unknown>>;
+          const probeNames = (data.probes ?? {}) as Record<string, string>;
+          const taskIds = [...new Set(rawPing.map((p) => String(p.task_id ?? '0')))];
+
+          probes = taskIds.map((tid, idx) => {
+            const pts = rawPing
+              .filter((p) => String(p.task_id ?? '0') === tid)
+              .map((pt) => {
+                const t = asNumber(pt.ts, Date.now());
+                const msVal = pt.latency ?? pt.ms ?? pt.rtt;
+                return {
+                  ts: t < 1e12 ? t * 1000 : t,
+                  ms: msVal == null ? null : Math.round(asNumber(msVal, 0)),
+                };
+              });
+            const validPts = pts.filter((pt) => pt.ms != null);
+            const latest =
+              validPts.length > 0 ? (validPts[validPts.length - 1].ms ?? 0) : node.pingMs;
+            return {
+              id: tid,
+              name: probeNames[tid] ?? `探测 ${tid}`,
+              color: palette[idx % palette.length],
+              lossPct: Number(asNumber(lossMap[tid], 0).toFixed(2)),
+              currentMs: Math.round(latest),
+              points: pts,
+            };
+          });
+        } else if (Array.isArray(data.probes)) {
+          const rawProbes = data.probes as Array<Record<string, unknown>>;
+          probes = rawProbes.map((p, idx) => {
+            const pid = String(p.id ?? idx);
+            const pts = ((p.points ?? p.samples ?? []) as Array<Record<string, unknown>>).map(
+              (pt) => {
+                const t = asNumber(pt.ts ?? pt.time, Date.now());
+                const msVal = pt.ms ?? pt.rtt ?? pt.latency;
+                return {
+                  ts: t < 1e12 ? t * 1000 : t,
+                  ms: msVal == null ? null : asNumber(msVal, 0),
+                };
+              }
+            );
+            const validPts = pts.filter((pt) => pt.ms != null);
+            const latest =
+              validPts.length > 0 ? (validPts[validPts.length - 1].ms ?? 0) : node.pingMs;
+            return {
+              id: pid,
+              name: String(p.name ?? `Probe ${idx + 1}`),
+              color: palette[idx % palette.length],
+              lossPct: asNumber(lossMap[pid] ?? p.loss, 0),
+              currentMs: Math.round(latest),
+              points: pts,
+            };
+          });
         }
+
+        return { nodeId: node.id, hours, metrics, probes };
       }
     } catch {
       // Fallback to synthesized curve

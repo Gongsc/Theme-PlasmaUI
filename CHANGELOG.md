@@ -2,6 +2,12 @@
 
 本项目遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。在 `CHANGELOG.md` 中对应版本号标题下的说明会在推送标签时自动写入 GitHub Release。
 
+## [1.0.2]
+
+- 修复 `theme.tar.gz` 打包目录结构：将 `theme.json`、`preview.png` 与 `dist/` 直接置于归档根目录，符合极简探针 Hub `frontend::publish` 校验规范并输出标准 `theme.tar.gz.sha256`。
+- 1:1 对齐极简探针后端真实字段（`/api/me` 的 `authed` / `history_days`、节点的 `month_rx` / `month_tx` / `expires_in` / `cpu_name`，以及从 `/api/nodes/:id/metrics?series=ping` 限流同步真实 18 格延迟与丢包记录）。
+- 在 `README.md` 中补充主看板、多风格设置面板、极光融合及详情弹窗实机高清预览图。
+
 ## [1.0.1]
 
 - 新增节点卡片「延迟 + 丢包」双栏 18 方格实时状态条，鼠标悬停零延迟（0ms）弹出精确数值与采样时间。

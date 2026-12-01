@@ -6,6 +6,7 @@ node_modules/
 dist/
 .pkg-stage/
 *.tar.gz
+*.sha256
 SHA256SUMS.txt
 RELEASE_NOTES.md
 *.tsbuildinfo

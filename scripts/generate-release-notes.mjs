@@ -15,7 +15,6 @@ function git(args) {
   }
 }
 
-// 1. Extract matching section from CHANGELOG.md if present
 function extractChangelogSection(version) {
   const changelogPath = path.join(rootDir, 'CHANGELOG.md');
   if (!fs.existsSync(changelogPath)) return '';
@@ -30,7 +29,6 @@ function extractChangelogSection(version) {
   return (nextHeader === -1 ? rest : rest.slice(0, nextHeader)).trim();
 }
 
-// 2. Collect commit log since the previous tag
 const allTags = git(['tag', '--sort=-creatordate'])
   .split('\n')
   .map((t) => t.trim())
@@ -91,23 +89,20 @@ if (feats.length || fixesAndRefactors.length || others.length) {
 }
 
 let checksumBlock = '';
-const sumsPath = path.join(rootDir, 'SHA256SUMS.txt');
-if (fs.existsSync(sumsPath)) {
-  const sums = fs.readFileSync(sumsPath, 'utf8').trim();
-  checksumBlock = `\n### 安装包校验（SHA-256）\n\n\`\`\`text\n${sums}\n\`\`\``;
+const shaPath = path.join(rootDir, 'theme.tar.gz.sha256');
+if (fs.existsSync(shaPath)) {
+  const sha = fs.readFileSync(shaPath, 'utf8').trim();
+  checksumBlock = `\n### 安装包校验（SHA-256）\n\n\`\`\`text\n${sha}  theme.tar.gz\n\`\`\``;
 }
 
 sections.push(
   `### 安装与升级方式（极简探针 Monitor）
 
-1. **后台在线安装 / 更新**：登录极简探针 \`/admin\` 管理后台，在「主题」页面填入仓库或安装包地址：
+1. **后台从 GitHub 在线安装（推荐）**：登录极简探针 \`/admin\` 管理后台，在「主题」页面直接填入仓库地址：
    \`\`\`text
-   https://github.com/${repoSlug}/releases/download/${rawTag}/theme.tar.gz
+   https://github.com/${repoSlug}
    \`\`\`
-2. **服务器目录手动部署**：下载 \`theme.tar.gz\`（或 \`plasma-probe-${rawTag}.tar.gz\`）并解压至 Hub 的 \`--themes\` 目录：
-   \`\`\`bash
-   tar -xzf theme.tar.gz -C /path/to/monitor/themes/
-   \`\`\`${checksumBlock}`
+2. **后台上传安装包**：下载下方 Assets 中的 \`theme.tar.gz\`（切勿选择 Source code），在后台「主题」页点击上传安装。${checksumBlock}`
 );
 
 const output = `${sections.join('\n\n')}\n`;

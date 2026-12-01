@@ -14,54 +14,45 @@ if (!fs.existsSync(path.join(distDir, 'index.html'))) {
 }
 
 const themeMeta = JSON.parse(fs.readFileSync(themeJsonPath, 'utf8'));
-const shortName = themeMeta.short || 'plasma-probe';
 
-// Sync version from Git tag if RELEASE_TAG is provided in CI (e.g. v1.1.0 -> 1.1.0)
+// Sync version from Git tag if RELEASE_TAG is provided in CI (e.g. v1.0.2 -> 1.0.2)
 const rawTag = process.env.RELEASE_TAG?.trim();
 const cleanVersion = rawTag ? rawTag.replace(/^v/i, '') : themeMeta.version;
 themeMeta.version = cleanVersion;
 
-const stageRoot = path.join(rootDir, '.pkg-stage');
-const stageThemeDir = path.join(stageRoot, shortName);
+const stageDir = path.join(rootDir, '.pkg-stage');
+fs.rmSync(stageDir, { recursive: true, force: true });
+fs.mkdirSync(stageDir, { recursive: true });
 
-fs.rmSync(stageRoot, { recursive: true, force: true });
-fs.mkdirSync(stageThemeDir, { recursive: true });
-
-// Write version-aligned theme.json + copy preview.png and dist/
+// Monitor Hub (`frontend.rs::publish`) requires `theme.json`, `dist/index.html`,
+// and optional `preview.png` directly at the ROOT of `theme.tar.gz` (not nested
+// inside a subdirectory).
 fs.writeFileSync(
-  path.join(stageThemeDir, 'theme.json'),
+  path.join(stageDir, 'theme.json'),
   `${JSON.stringify(themeMeta, null, 2)}\n`,
   'utf8'
 );
 
+const entriesToPack = ['dist', 'theme.json'];
 if (fs.existsSync(previewPath)) {
-  fs.copyFileSync(previewPath, path.join(stageThemeDir, 'preview.png'));
+  fs.copyFileSync(previewPath, path.join(stageDir, 'preview.png'));
+  entriesToPack.push('preview.png');
 }
 
-fs.cpSync(distDir, path.join(stageThemeDir, 'dist'), { recursive: true });
+fs.cpSync(distDir, path.join(stageDir, 'dist'), { recursive: true });
 
-// 1. Standard Monitor Hub archive name: theme.tar.gz
 const standardArchive = 'theme.tar.gz';
-execFileSync('tar', ['-czf', path.join(rootDir, standardArchive), '-C', stageRoot, shortName], {
+execFileSync('tar', ['-czf', path.join(rootDir, standardArchive), '-C', stageDir, ...entriesToPack], {
   stdio: 'inherit',
+  env: { ...process.env, COPYFILE_DISABLE: '1' },
 });
 
-// 2. Versioned archive name: plasma-probe-vX.Y.Z.tar.gz (and local plasma-probe.tar.gz)
-const tagLabel = rawTag || `v${cleanVersion}`;
-const versionedArchive = `${shortName}-${tagLabel}.tar.gz`;
-fs.copyFileSync(path.join(rootDir, standardArchive), path.join(rootDir, versionedArchive));
-fs.copyFileSync(path.join(rootDir, standardArchive), path.join(rootDir, `${shortName}.tar.gz`));
+const sha256Hex = crypto
+  .createHash('sha256')
+  .update(fs.readFileSync(path.join(rootDir, standardArchive)))
+  .digest('hex');
 
-// 3. Generate SHA256SUMS.txt for release assets
-const sha256Of = (filePath) =>
-  crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+fs.writeFileSync(path.join(rootDir, 'theme.tar.gz.sha256'), `${sha256Hex}\n`, 'utf8');
+fs.rmSync(stageDir, { recursive: true, force: true });
 
-const sumsContent = [
-  `${sha256Of(path.join(rootDir, standardArchive))}  ${standardArchive}`,
-  `${sha256Of(path.join(rootDir, versionedArchive))}  ${versionedArchive}`,
-].join('\n');
-
-fs.writeFileSync(path.join(rootDir, 'SHA256SUMS.txt'), `${sumsContent}\n`, 'utf8');
-fs.rmSync(stageRoot, { recursive: true, force: true });
-
-console.log(`Packaged ${standardArchive} & ${versionedArchive} (version ${cleanVersion})`);
+console.log(`Packaged ${standardArchive} (version ${cleanVersion}, sha256: ${sha256Hex})`);

@@ -73,5 +73,4 @@ jobs:
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           files: |
             theme.tar.gz
-            plasma-probe-${{ steps.meta.outputs.tag }}.tar.gz
-            SHA256SUMS.txt
+            theme.tar.gz.sha256
