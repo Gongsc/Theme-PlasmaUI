@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "pack:theme": "pnpm build && tar -czf plasma-probe.tar.gz -s '|^|plasma-probe/|' theme.json preview.png dist"
+    "pack:theme": "pnpm build && node scripts/pack-theme.mjs"
   },
   "dependencies": {
     "@cruxgarden/plasma-ui": "^0.8.0",
@@ -23,10 +23,5 @@
     "@vitejs/plugin-react": "^4.3.4",
     "typescript": "~5.7.2",
     "vite": "^6.2.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   }
 }

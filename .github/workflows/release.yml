@@ -1,0 +1,77 @@
+name: Build & Publish Theme Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - '[0-9]+.[0-9]+.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '需要构建发布的已存在 Git Tag（例如 v1.0.0）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Package & Publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: latest
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build static theme bundle
+        run: pnpm build
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          TAG_NAME="${{ inputs.tag || github.ref_name }}"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          if [[ "${TAG_NAME}" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Package installable theme archives
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: node scripts/pack-theme.mjs
+
+      - name: Generate release notes
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: node scripts/generate-release-notes.mjs
+
+      - name: Create GitHub Release and upload packages
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: PlasmaProbe ${{ steps.meta.outputs.tag }}
+          body_path: RELEASE_NOTES.md
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          files: |
+            theme.tar.gz
+            plasma-probe-${{ steps.meta.outputs.tag }}.tar.gz
+            SHA256SUMS.txt

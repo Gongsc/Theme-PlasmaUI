@@ -4,7 +4,10 @@ node_modules/
 
 # Build & Release Artifacts
 dist/
+.pkg-stage/
 *.tar.gz
+SHA256SUMS.txt
+RELEASE_NOTES.md
 *.tsbuildinfo
 
 # Logs & OS
