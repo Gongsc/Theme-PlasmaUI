@@ -127,12 +127,10 @@ input {
  * -------------------------------------------------------------------------- */
 
 .pp-nav-wrap {
-  position: sticky;
-  top: 14px;
-  z-index: 30;
+  position: relative;
   max-width: 1220px;
   margin: 0 auto;
-  padding: 14px 20px 0;
+  padding: 22px 20px 0;
 }
 
 .pp-nav {
@@ -147,9 +145,6 @@ input {
   border-radius: 23px;
   padding: 7px 14px;
   flex-wrap: wrap;
-  background: rgba(6, 16, 24, 0.84);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
 }
 
 .pp-nav-brand {
@@ -1137,9 +1132,14 @@ input {
  * Unified Top-Layer Settings Popover (`content-first-noise-reduction`)
  * -------------------------------------------------------------------------- */
 
-.pp-settings-trigger {
-  padding: 6px 14px;
-  font-size: 0.82rem;
+.pp-settings-trigger,
+.pp-admin-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  text-decoration: none;
 }
 
 .pp-settings-popover {

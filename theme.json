@@ -54,6 +54,12 @@
         { "value": "webgl", "label": "强制 WebGL2 全特效画布" },
         { "value": "lite", "label": "纯 CSS Lite Glass 低功耗模式" }
       ]
+    },
+    {
+      "key": "admin_path",
+      "type": "string",
+      "label": "管理后台跳转路径",
+      "default": "/admin"
     }
   ]
 }

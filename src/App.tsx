@@ -84,6 +84,7 @@ export const App: React.FC = () => {
     default_layout: 'cluster',
     enable_inspector: true,
     render_engine: 'auto',
+    admin_path: '/admin',
   });
 
   const [presetKey, setPresetKey] = useState<PresetKey>(() => readInitialPreset('lumen'));
@@ -323,6 +324,8 @@ export const App: React.FC = () => {
         shaderParams={shaderParams}
         onShaderChange={(patch) => setShaderParams((prev) => ({ ...prev, ...patch }))}
         onShaderReset={() => setShaderParams({ ...PRESETS[presetKey].shader })}
+        adminPath={themeCfg.admin_path}
+        loggedIn={site.loggedIn}
       />
 
       <main className="pp-container">

@@ -1,4 +1,5 @@
 import React from 'react';
+import { UserGear } from '@phosphor-icons/react';
 import type {
   LayoutMode,
   PlasmaShaderParams,
@@ -23,6 +24,8 @@ interface NavbarProps {
   shaderParams: PlasmaShaderParams;
   onShaderChange: (patch: Partial<PlasmaShaderParams>) => void;
   onShaderReset: () => void;
+  adminPath: string;
+  loggedIn: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -40,6 +43,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   shaderParams,
   onShaderChange,
   onShaderReset,
+  adminPath,
+  loggedIn,
 }) => {
   const wsText =
     wsState === 'connected' ? 'WS 2s' : wsState === 'demo' ? 'LIVE 2s' : '重连中';
@@ -80,6 +85,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             onShaderChange={onShaderChange}
             onShaderReset={onShaderReset}
           />
+
+          <a
+            href={adminPath}
+            className="pp-pill-btn pp-admin-btn"
+            aria-label={loggedIn ? '进入探针管理后台（已登录）' : '前往探针管理后台'}
+            title={loggedIn ? '进入探针管理后台（已登录）' : '前往探针管理后台'}
+          >
+            <UserGear size={16} weight={loggedIn ? 'fill' : 'regular'} aria-hidden="true" />
+          </a>
         </div>
       </PlasmaSurface>
     </div>

@@ -18,6 +18,7 @@ const DEFAULT_CONFIG: ThemeCustomConfig = {
   default_layout: 'cluster',
   enable_inspector: true,
   render_engine: 'auto',
+  admin_path: '/admin',
 };
 
 const REGION_NAMES: Record<string, string> = {
@@ -224,6 +225,10 @@ export async function fetchSiteAndConfig(): Promise<{
         render_engine: ['auto', 'webgl', 'lite'].includes(engineCandidate)
           ? engineCandidate
           : 'auto',
+        admin_path:
+          typeof rawCfg.admin_path === 'string' && rawCfg.admin_path.trim()
+            ? rawCfg.admin_path.trim()
+            : '/admin',
       };
     }
   } catch {

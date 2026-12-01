@@ -188,7 +188,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
         type="button"
         className="pp-pill-btn pp-settings-trigger"
         aria-expanded={isOpen}
-        aria-label="打开外观与视图设置"
+        aria-label="外观与视图设置"
+        title="外观与视图设置"
         {...(supportsPopover
           ? ({ popoverTarget: popoverId } as React.ButtonHTMLAttributes<HTMLButtonElement>)
           : {
@@ -198,8 +199,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
               },
             })}
       >
-        <GearSix size={15} weight={isOpen ? 'fill' : 'regular'} aria-hidden="true" />
-        <span>设置</span>
+        <GearSix size={16} weight={isOpen ? 'fill' : 'regular'} aria-hidden="true" />
       </button>
 
       <div

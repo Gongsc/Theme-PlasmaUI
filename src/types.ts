@@ -67,6 +67,7 @@ export interface ThemeCustomConfig {
   default_layout: LayoutMode;
   enable_inspector: boolean;
   render_engine: RenderEngineMode;
+  admin_path: string;
 }
 
 export interface TelemetryBlockPoint {
