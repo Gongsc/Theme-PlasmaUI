@@ -21,7 +21,6 @@ import { KpiStrip } from './components/KpiStrip';
 import { NodeCard } from './components/NodeCard';
 import { CompactTable } from './components/CompactTable';
 import { NodeDetailDialog } from './components/NodeDetailDialog';
-import { OpticalInspector } from './components/OpticalInspector';
 
 const STORAGE_PRESET_KEY = 'plasmaprobe:preset';
 const STORAGE_LAYOUT_KEY = 'plasmaprobe:layout';
@@ -110,7 +109,6 @@ export const App: React.FC = () => {
   const [regionFilter, setRegionFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageOffsets, setStageOffsets] = useState<Record<string, Offset>>(() => {
@@ -204,10 +202,8 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const handleCycleEngine = useCallback(() => {
-    setRenderEngine((prev) =>
-      prev === 'auto' ? 'lite' : prev === 'lite' ? 'webgl' : 'auto'
-    );
+  const handleEngineChange = useCallback((next: RenderEngineMode) => {
+    setRenderEngine(next);
   }, []);
 
   const liteMode = useMemo(() => {
@@ -322,16 +318,17 @@ export const App: React.FC = () => {
         onLayoutChange={handleLayoutChange}
         liteMode={liteMode}
         renderEngine={renderEngine}
-        onCycleEngine={handleCycleEngine}
+        onEngineChange={handleEngineChange}
         enableInspector={themeCfg.enable_inspector}
-        inspectorOpen={inspectorOpen}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
+        shaderParams={shaderParams}
+        onShaderChange={(patch) => setShaderParams((prev) => ({ ...prev, ...patch }))}
+        onShaderReset={() => setShaderParams({ ...PRESETS[presetKey].shader })}
       />
 
       <main className="pp-container">
         <KpiStrip nodes={nodes} liteMode={liteMode} />
 
-        {/* Filter & Preset Status Bar */}
+        {/* Filter & Search Bar */}
         <div className="pp-toolbar">
           <div className="pp-region-pills" role="group" aria-label="按地域筛选节点">
             <button
@@ -358,13 +355,6 @@ export const App: React.FC = () => {
           </div>
 
           <div className="pp-toolbar-right">
-            <span className="pp-preset-caption">
-              <strong>
-                {activePresetMeta.index} · {activePresetMeta.label}
-              </strong>
-              <span>{activePresetMeta.cnTitle}</span>
-            </span>
-
             <label className="pp-search-box" aria-label="搜索节点名称或系统">
               <MagnifyingGlass size={14} aria-hidden="true" />
               <input
@@ -377,8 +367,8 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Main Workspace + Optional Optical Inspector Sidebar */}
-        <div className={`pp-workspace ${inspectorOpen ? 'pp-workspace--with-inspector' : ''}`}>
+        {/* Main Workspace */}
+        <div className="pp-workspace">
           <div className="pp-nodes-area">
             {layoutMode === 'cluster' && (
               <div className="pp-clusters">
@@ -479,17 +469,6 @@ export const App: React.FC = () => {
               </section>
             )}
           </div>
-
-          {inspectorOpen && (
-            <OpticalInspector
-              presetKey={presetKey}
-              params={shaderParams}
-              liteMode={liteMode}
-              onChange={(patch) => setShaderParams((prev) => ({ ...prev, ...patch }))}
-              onReset={() => setShaderParams({ ...PRESETS[presetKey].shader })}
-              onClose={() => setInspectorOpen(false)}
-            />
-          )}
         </div>
 
         <footer className="pp-footer">
