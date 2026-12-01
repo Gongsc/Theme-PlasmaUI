@@ -153,6 +153,21 @@ input {
   gap: 10px;
 }
 
+.pp-brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.pp-brand-logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
 .pp-brand-title {
   font-family: var(--font-serif);
   font-size: 1.45rem;
@@ -545,16 +560,24 @@ input {
 
 .pp-node-head {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.pp-node-head-top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 13px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .pp-node-ident {
   display: flex;
   align-items: center;
   gap: 7px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -576,26 +599,38 @@ input {
   box-shadow: 0 0 8px rgba(251, 191, 36, 0.8);
 }
 
+.pp-status-dot--pending {
+  background: #38bdf8;
+  box-shadow: 0 0 7px rgba(56, 189, 248, 0.75);
+}
+
 .pp-status-dot--offline {
   background: #f87171;
 }
 
+.pp-status-dot--unregistered {
+  background: rgba(148, 163, 184, 0.55);
+}
+
 .pp-region-tag {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 6px;
+  padding: 2px 5px;
+  border-radius: 5px;
   background: rgba(238, 244, 246, 0.09);
   color: var(--pp-text);
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
 }
 
 .pp-node-title {
   margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
   font-family: var(--font-serif);
   font-size: 1.24rem;
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.18;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -608,13 +643,53 @@ input {
   flex-shrink: 0;
 }
 
-.pp-spec-chip {
-  font-size: 0.72rem;
+.pp-node-subline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pp-spec-text {
+  font-size: 0.73rem;
   color: var(--pp-muted);
-  padding: 2px 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.pp-expiry-chip {
+  font-size: 0.69rem;
+  padding: 1px 7px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.24);
-  border: 1px solid rgba(238, 244, 246, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(238, 244, 246, 0.1);
+  color: var(--pp-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pp-expiry-chip--urgent {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.38);
+  background: rgba(180, 83, 9, 0.2);
+}
+
+.pp-expiry-chip--expired {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.42);
+  background: rgba(153, 27, 27, 0.28);
+}
+
+.pp-node-remark {
+  margin: 1px 0 0;
+  font-size: 0.73rem;
+  color: rgba(238, 244, 246, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pp-join-chip {
@@ -632,8 +707,37 @@ input {
 }
 
 .pp-uptime {
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   color: var(--pp-muted);
+  white-space: nowrap;
+}
+
+.pp-uptime--offline {
+  color: #fca5a5;
+}
+
+.pp-uptime--pending {
+  color: #7dd3fc;
+}
+
+.pp-meters-placeholder {
+  min-height: 68px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px dashed rgba(238, 244, 246, 0.12);
+  background: rgba(0, 0, 0, 0.18);
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--pp-muted);
+}
+
+.pp-meters-placeholder--pending {
+  border-color: rgba(56, 189, 248, 0.28);
+  color: rgba(186, 230, 253, 0.86);
 }
 
 /* Thin Progress Meters */
@@ -851,8 +955,31 @@ input {
   font-weight: 600;
 }
 
+.pp-cell-tooltip-carriers {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(238, 244, 246, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.7rem;
+}
+
+.pp-cell-tooltip-carrier {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: rgba(238, 244, 246, 0.72);
+}
+
+.pp-cell-tooltip-carrier strong {
+  color: #eef4f6;
+  font-weight: 500;
+}
+
 .pp-cell-tooltip-time {
-  margin-top: 2px;
+  margin-top: 4px;
   font-size: 0.68rem;
   color: rgba(238, 244, 246, 0.48);
   text-align: center;
@@ -1401,6 +1528,114 @@ input {
   gap: 8px;
   padding-top: 8px;
   border-top: 1px solid rgba(238, 244, 246, 0.09);
+}
+
+.pp-admin-save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pp-admin-save-btn {
+  border-color: rgba(126, 232, 250, 0.34);
+}
+
+.pp-save-notice {
+  font-size: 0.73rem;
+}
+
+.pp-save-notice--ok {
+  color: #6ee7b7;
+}
+
+.pp-save-notice--err {
+  color: #fca5a5;
+}
+
+.pp-error-banner,
+.pp-empty-state {
+  border-radius: 22px;
+  border: 1px solid rgba(238, 244, 246, 0.16);
+  background: rgba(8, 18, 28, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  padding: 20px 24px;
+  margin-bottom: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.pp-error-banner {
+  border-color: rgba(248, 113, 113, 0.38);
+}
+
+.pp-error-banner-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  color: #fca5a5;
+}
+
+.pp-error-banner-left strong {
+  display: block;
+  font-size: 0.92rem;
+  color: var(--pp-text);
+}
+
+.pp-error-banner-left p {
+  margin: 3px 0 0;
+  font-size: 0.8rem;
+  color: rgba(252, 165, 165, 0.9);
+}
+
+.pp-empty-state {
+  justify-content: center;
+  flex-direction: column;
+  padding: 42px 24px;
+  color: var(--pp-muted);
+}
+
+.pp-empty-state p {
+  margin: 0;
+}
+
+.pp-dialog-head-info {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.pp-dialog-remarks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.pp-dialog-remark-pill {
+  font-size: 0.74rem;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(238, 244, 246, 0.12);
+  color: rgba(238, 244, 246, 0.84);
+}
+
+.pp-dialog-remark-pill--private {
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(180, 83, 9, 0.18);
+  color: #fde68a;
+}
+
+.pp-chart-skeleton--err {
+  flex-direction: column;
+  gap: 10px;
+  color: #fca5a5;
 }
 
 /* --------------------------------------------------------------------------

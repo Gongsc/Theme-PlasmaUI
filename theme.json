@@ -1,7 +1,7 @@
 {
   "name": "PlasmaProbe · 液态光学六风格主题",
   "short": "plasma-probe",
-  "description": "基于 @cruxgarden/plasma-ui 构建的极简探针主题，完整支持 Lumen / Studio / Slate / Aqua / Neon / Entropy 六种预设风格、同地域液态融合与 60fps 轻量降级。",
+  "description": "基于 @cruxgarden/plasma-ui 构建的极简探针主题，支持 Lumen / Studio / Slate / Aqua / Neon / Entropy 六种预设风格、液态融合与 60fps 轻量降级。",
   "version": "1.0.2",
   "author": "Gongsc",
   "url": "https://github.com/Gongsc/Theme-PlasmaUI",
@@ -11,6 +11,7 @@
       "type": "select",
       "label": "默认视觉风格预设",
       "default": "lumen",
+      "help": "访客首次打开状态页时展示的默认光学预设",
       "options": [
         { "value": "lumen", "label": "01 · Lumen（流光液态水晶 · 默认）" },
         { "value": "studio", "label": "02 · Studio（暗房烟熏亚克力 · 护眼）" },
@@ -23,8 +24,9 @@
     {
       "key": "allow_visitor_switch",
       "type": "boolean",
-      "label": "允许访客在顶栏切换六种风格",
-      "default": true
+      "label": "允许访客切换主题风格",
+      "default": true,
+      "help": "关闭后访客设置菜单中将隐藏六种预设切换器，统一使用站点默认风格"
     },
     {
       "key": "default_layout",
@@ -32,17 +34,25 @@
       "label": "默认节点排布视图",
       "default": "cluster",
       "options": [
-        { "value": "cluster", "label": "机群聚落（同地域卡片自动液态桥接）" },
+        { "value": "cluster", "label": "机群聚落（同分组/同地域卡片自动液态桥接）" },
         { "value": "grid", "label": "独立栅格（规整卡片不融合）" },
         { "value": "compact", "label": "紧凑表格（高密度行视图）" },
         { "value": "stage", "label": "流体工作台（支持拖拽吸附与自由融合）" }
       ]
     },
     {
+      "key": "show_summary",
+      "type": "boolean",
+      "label": "显示顶部四格汇总栏",
+      "default": true,
+      "help": "节点列表上方的在线节点数、实时总带宽、月度流量与中位延迟液态融合栏"
+    },
+    {
       "key": "enable_inspector",
       "type": "boolean",
-      "label": "启用 Playground 光学参数实时微调抽屉",
-      "default": true
+      "label": "启用 Playground 光学材质微调",
+      "default": true,
+      "help": "允许在设置面板底部展开粘滞度、折射率、雾度与融合距离实时滑块"
     },
     {
       "key": "render_engine",
@@ -50,16 +60,10 @@
       "label": "光学渲染引擎策略",
       "default": "auto",
       "options": [
-        { "value": "auto", "label": "智能自适应（桌面 WebGL2 / 移动端与低帧率自动 60fps Lite Glass）" },
+        { "value": "auto", "label": "智能自适应（桌面 WebGL2 / 移动端自动 60fps Lite Glass）" },
         { "value": "webgl", "label": "强制 WebGL2 全特效画布" },
         { "value": "lite", "label": "纯 CSS Lite Glass 低功耗模式" }
       ]
-    },
-    {
-      "key": "admin_path",
-      "type": "string",
-      "label": "管理后台跳转路径",
-      "default": "/admin"
     }
   ]
 }

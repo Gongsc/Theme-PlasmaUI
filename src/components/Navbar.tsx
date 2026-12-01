@@ -5,18 +5,21 @@ import type {
   PlasmaShaderParams,
   PresetKey,
   RenderEngineMode,
+  WsConnectionState,
 } from '../types';
 import { PlasmaSurface } from './PlasmaSurface';
 import { SettingsMenu } from './SettingsMenu';
 
 interface NavbarProps {
   siteName: string;
-  wsState: 'connected' | 'reconnecting' | 'demo';
+  wsState: WsConnectionState;
   presetKey: PresetKey;
   allowPresetSwitch: boolean;
   onPresetChange: (preset: PresetKey) => void;
   layoutMode: LayoutMode;
   onLayoutChange: (mode: LayoutMode) => void;
+  showSummary: boolean;
+  onShowSummaryChange: (show: boolean) => void;
   liteMode: boolean;
   renderEngine: RenderEngineMode;
   onEngineChange: (engine: RenderEngineMode) => void;
@@ -24,8 +27,10 @@ interface NavbarProps {
   shaderParams: PlasmaShaderParams;
   onShaderChange: (patch: Partial<PlasmaShaderParams>) => void;
   onShaderReset: () => void;
-  adminPath: string;
   loggedIn: boolean;
+  isLiveDemo: boolean;
+  onSaveSiteDefaults: () => Promise<void>;
+  onHomeClick: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -36,6 +41,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onPresetChange,
   layoutMode,
   onLayoutChange,
+  showSummary,
+  onShowSummaryChange,
   liteMode,
   renderEngine,
   onEngineChange,
@@ -43,11 +50,19 @@ export const Navbar: React.FC<NavbarProps> = ({
   shaderParams,
   onShaderChange,
   onShaderReset,
-  adminPath,
   loggedIn,
+  isLiveDemo,
+  onSaveSiteDefaults,
+  onHomeClick,
 }) => {
   const wsText =
-    wsState === 'connected' ? 'WS 2s' : wsState === 'demo' ? 'LIVE 2s' : '重连中';
+    wsState === 'connected'
+      ? 'WS 2s'
+      : wsState === 'polling'
+        ? 'HTTP 5s'
+        : wsState === 'demo'
+          ? 'DEMO 2s'
+          : '重连中';
   const wsDotClass =
     wsState === 'reconnecting' ? 'pp-ws-dot pp-ws-dot--warn' : 'pp-ws-dot pp-ws-dot--ok';
 
@@ -63,8 +78,26 @@ export const Navbar: React.FC<NavbarProps> = ({
         plateClassName="pp-nav-plate"
       >
         <div className="pp-nav-brand">
-          <span className="pp-brand-title">{siteName}</span>
-          <span className="pp-ws-pill" title="每 2 秒实时节点遥测快照推送">
+          <a
+            href="/"
+            className="pp-brand-link"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              onHomeClick();
+            }}
+          >
+            <img
+              src="/favicon.svg"
+              alt=""
+              width={22}
+              height={22}
+              className="pp-brand-logo"
+              aria-hidden="true"
+            />
+            <span className="pp-brand-title">{siteName}</span>
+          </a>
+          <span className="pp-ws-pill" title="实时节点状态流状态">
             <span className={wsDotClass} aria-hidden="true" />
             <span className="pp-mono">{wsText}</span>
           </span>
@@ -77,6 +110,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             onPresetChange={onPresetChange}
             layoutMode={layoutMode}
             onLayoutChange={onLayoutChange}
+            showSummary={showSummary}
+            onShowSummaryChange={onShowSummaryChange}
             liteMode={liteMode}
             renderEngine={renderEngine}
             onEngineChange={onEngineChange}
@@ -84,10 +119,13 @@ export const Navbar: React.FC<NavbarProps> = ({
             shaderParams={shaderParams}
             onShaderChange={onShaderChange}
             onShaderReset={onShaderReset}
+            loggedIn={loggedIn}
+            isLiveDemo={isLiveDemo}
+            onSaveSiteDefaults={onSaveSiteDefaults}
           />
 
           <a
-            href={adminPath}
+            href="/admin/"
             className="pp-pill-btn pp-admin-btn"
             aria-label={loggedIn ? '进入探针管理后台（已登录）' : '前往探针管理后台'}
             title={loggedIn ? '进入探针管理后台（已登录）' : '前往探针管理后台'}

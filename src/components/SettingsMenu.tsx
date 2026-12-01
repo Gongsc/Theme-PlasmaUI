@@ -5,6 +5,7 @@ import {
   Check,
   CirclesFour,
   Copy,
+  FloppyDisk,
   GearSix,
   Lightning,
   Rows,
@@ -27,6 +28,8 @@ interface SettingsMenuProps {
   onPresetChange: (preset: PresetKey) => void;
   layoutMode: LayoutMode;
   onLayoutChange: (mode: LayoutMode) => void;
+  showSummary: boolean;
+  onShowSummaryChange: (show: boolean) => void;
   liteMode: boolean;
   renderEngine: RenderEngineMode;
   onEngineChange: (engine: RenderEngineMode) => void;
@@ -34,6 +37,9 @@ interface SettingsMenuProps {
   shaderParams: PlasmaShaderParams;
   onShaderChange: (patch: Partial<PlasmaShaderParams>) => void;
   onShaderReset: () => void;
+  loggedIn: boolean;
+  isLiveDemo: boolean;
+  onSaveSiteDefaults: () => Promise<void>;
 }
 
 const LAYOUT_OPTIONS: Array<{ mode: LayoutMode; label: string; Icon: React.ElementType }> = [
@@ -70,6 +76,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   onPresetChange,
   layoutMode,
   onLayoutChange,
+  showSummary,
+  onShowSummaryChange,
   liteMode,
   renderEngine,
   onEngineChange,
@@ -77,12 +85,17 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   shaderParams,
   onShaderChange,
   onShaderReset,
+  loggedIn,
+  isLiveDemo,
+  onSaveSiteDefaults,
 }) => {
   const popoverId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const supportsPopover =
     typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
@@ -98,7 +111,6 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
     panel.style.setProperty('--pp-settings-right', `${rightOffset}px`);
   };
 
-  // Sync native Popover `toggle` event & reposition on resize/scroll while open
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel || !supportsPopover) return;
@@ -135,7 +147,6 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
     };
   }, [isOpen]);
 
-  // Manual fallback only for older browsers lacking the Popover API
   useEffect(() => {
     if (supportsPopover || !isOpen) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -178,6 +189,23 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
       // Ignore clipboard error
+    }
+  };
+
+  const handleAdminSave = async () => {
+    setSaving(true);
+    setSaveNotice(null);
+    try {
+      await onSaveSiteDefaults();
+      setSaveNotice({ ok: true, text: '已保存为全站默认外观' });
+      window.setTimeout(() => setSaveNotice(null), 2600);
+    } catch (err) {
+      setSaveNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : '保存失败',
+      });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -227,7 +255,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
           </button>
         </div>
 
-        {allowPresetSwitch && (
+        {(allowPresetSwitch || loggedIn) && (
           <section className="pp-settings-sec" aria-label="六种主题风格预设">
             <div className="pp-settings-sec-title">主题风格预设</div>
             <div className="pp-preset-grid" role="group" aria-label="选择主题预设">
@@ -285,6 +313,15 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
               );
             })}
           </div>
+
+          <label className="pp-switch-row">
+            <span>显示顶部四格汇总栏</span>
+            <input
+              type="checkbox"
+              checked={showSummary}
+              onChange={(e) => onShowSummaryChange(e.target.checked)}
+            />
+          </label>
         </section>
 
         <section className="pp-settings-sec" aria-label="光学渲染引擎">
@@ -309,6 +346,31 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
             ))}
           </div>
         </section>
+
+        {loggedIn && !isLiveDemo && (
+          <section className="pp-settings-sec" aria-label="站点管理员默认配置">
+            <div className="pp-admin-save-bar">
+              <button
+                type="button"
+                className="pp-pill-btn pp-admin-save-btn"
+                disabled={saving}
+                onClick={handleAdminSave}
+              >
+                <FloppyDisk size={14} aria-hidden="true" />
+                <span>{saving ? '正在保存…' : '设为全站默认外观'}</span>
+              </button>
+              {saveNotice && (
+                <span
+                  className={`pp-save-notice ${
+                    saveNotice.ok ? 'pp-save-notice--ok' : 'pp-save-notice--err'
+                  }`}
+                >
+                  {saveNotice.text}
+                </span>
+              )}
+            </div>
+          </section>
+        )}
 
         {enableInspector && (
           <details className="pp-optics-details">

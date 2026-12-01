@@ -14,24 +14,31 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ nodes, liteMode }) => {
     const total = nodes.length;
     const onlineNodes = nodes.filter((n) => n.online);
     const onlineCount = onlineNodes.length;
-    const sla = total > 0 ? ((onlineCount / total) * 100).toFixed(total === onlineCount ? 0 : 1) : '100';
+    const sla =
+      total > 0 ? ((onlineCount / total) * 100).toFixed(total === onlineCount ? 0 : 1) : '100';
 
     const sumRx = onlineNodes.reduce((acc, n) => acc + n.netRx, 0);
     const sumTx = onlineNodes.reduce((acc, n) => acc + n.netTx, 0);
     const upRate = formatBitsPerSec(sumTx);
     const downRate = formatBitsPerSec(sumRx);
 
-    const usedTraffic = nodes.reduce((acc, n) => acc + n.netRxTotal + n.netTxTotal, 0);
-    const quotaTraffic = nodes.reduce((acc, n) => acc + (n.trafficLimit ?? 0), 0);
+    const usedTraffic = nodes.reduce((acc, n) => acc + n.monthUsed, 0);
+    const quotaTraffic = nodes.reduce((acc, n) => acc + n.trafficLimit, 0);
 
-    const sortedPings = onlineNodes.map((n) => n.pingMs).sort((a, b) => a - b);
+    const pingReadyNodes = onlineNodes.filter((n) => n.pingMs !== null && n.pingMs > 0);
+    const sortedPings = pingReadyNodes
+      .map((n) => n.pingMs as number)
+      .sort((a, b) => a - b);
     const medianPing =
-      sortedPings.length > 0 ? sortedPings[Math.floor(sortedPings.length / 2)] : 0;
+      sortedPings.length > 0 ? sortedPings[Math.floor(sortedPings.length / 2)] : null;
 
-    const sparkLen = 20;
+    const sparkLen = 18;
     const fleetSpark = Array.from({ length: sparkLen }, (_, i) => {
-      if (onlineNodes.length === 0) return 0;
-      const vals = onlineNodes.map((n) => n.pingHistory[i] ?? n.pingMs);
+      if (pingReadyNodes.length === 0) return 0;
+      const vals = pingReadyNodes
+        .map((n) => n.pingHistory[i] ?? (n.pingMs as number))
+        .filter((v) => v > 0);
+      if (vals.length === 0) return medianPing ?? 0;
       vals.sort((a, b) => a - b);
       return vals[Math.floor(vals.length / 2)];
     });
@@ -50,15 +57,15 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ nodes, liteMode }) => {
   }, [nodes]);
 
   return (
-    <section className="pp-kpi-strip" aria-label="全网实时核心指标总览">
+    <section className="pp-kpi-strip" aria-label="实时核心指标总览">
       <PlasmaSurface liteMode={liteMode} fuse={true} lean={4} radius={24} className="pp-kpi-card">
-        <div className="pp-kpi-label">Nodes Online · 在线率</div>
+        <div className="pp-kpi-label">Nodes Online · 在线节点</div>
         <div className="pp-kpi-row">
           <div className="pp-kpi-hero">
             <span className="pp-serif-num">{summary.onlineCount}</span>
             <span className="pp-kpi-denom">/ {summary.total}</span>
           </div>
-          <span className="pp-kpi-badge pp-kpi-badge--ok pp-mono">{summary.sla}% SLA</span>
+          <span className="pp-kpi-badge pp-kpi-badge--ok pp-mono">{summary.sla}% 在线</span>
         </div>
       </PlasmaSurface>
 
@@ -77,25 +84,32 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ nodes, liteMode }) => {
       </PlasmaSurface>
 
       <PlasmaSurface liteMode={liteMode} fuse={true} lean={4} radius={24} className="pp-kpi-card">
-        <div className="pp-kpi-label">Monthly Traffic · 累计流量</div>
+        <div className="pp-kpi-label">Cycle Traffic · 周期流量</div>
         <div className="pp-kpi-row">
           <div className="pp-kpi-hero pp-mono">
-            <span>{formatBytes(summary.usedTraffic, 1)}</span>
+            <span>{formatBytes(summary.usedTraffic, 1, 1024)}</span>
             {summary.quotaTraffic > 0 && (
-              <span className="pp-kpi-denom"> / {formatBytes(summary.quotaTraffic, 1)}</span>
+              <span className="pp-kpi-denom">
+                {' '}
+                / {formatBytes(summary.quotaTraffic, 1, 1024)}
+              </span>
             )}
           </div>
         </div>
       </PlasmaSurface>
 
       <PlasmaSurface liteMode={liteMode} fuse={true} lean={4} radius={24} className="pp-kpi-card">
-        <div className="pp-kpi-label">Global Median RTT · 中位延迟</div>
+        <div className="pp-kpi-label">Median RTT · 中位延迟</div>
         <div className="pp-kpi-row">
           <div className="pp-kpi-hero">
-            <span className="pp-serif-num">{summary.medianPing}</span>
-            <span className="pp-kpi-denom"> ms</span>
+            <span className="pp-serif-num">
+              {summary.medianPing !== null ? summary.medianPing : '—'}
+            </span>
+            {summary.medianPing !== null && <span className="pp-kpi-denom"> ms</span>}
           </div>
-          <Sparkline points={summary.fleetSpark} width={76} height={24} />
+          {summary.medianPing !== null && (
+            <Sparkline points={summary.fleetSpark} width={76} height={24} />
+          )}
         </div>
       </PlasmaSurface>
     </section>

@@ -6,6 +6,10 @@ export type LayoutMode = 'cluster' | 'grid' | 'compact' | 'stage';
 
 export type RenderEngineMode = 'auto' | 'webgl' | 'lite';
 
+export type WsConnectionState = 'connected' | 'polling' | 'reconnecting' | 'demo';
+
+export type PingState = 'loading' | 'ready' | 'unconfigured';
+
 export interface PlasmaShaderParams {
   mood: MoodName;
   blend: number;
@@ -55,6 +59,7 @@ export interface PresetDefinition {
 
 export interface SiteInfo {
   siteName: string;
+  version: string;
   loggedIn: boolean;
   publicEnabled: boolean;
   retentionDays: number;
@@ -65,27 +70,49 @@ export interface ThemeCustomConfig {
   default_preset: PresetKey;
   allow_visitor_switch: boolean;
   default_layout: LayoutMode;
+  show_summary: boolean;
   enable_inspector: boolean;
   render_engine: RenderEngineMode;
-  admin_path: string;
+}
+
+export interface TelemetryCarrierSample {
+  name: string;
+  ms: number | null;
+  lossPct: number;
 }
 
 export interface TelemetryBlockPoint {
   ts: number; // unix ms
-  pingMs: number;
-  lossPct: number;
+  pingMs: number | null; // null when all probes timed out or slot has no sample
+  lossPct: number | null; // null when slot has no sample
+  empty?: boolean;
+  carriers?: TelemetryCarrierSample[];
 }
+
+export type TrafficMode = 'both' | 'up' | 'down' | 'max';
 
 export interface ProbeNode {
   id: string;
+  numId: number;
+  sort: number;
   name: string;
-  region: string;
-  regionLabel: string;
+  country: string; // 2-letter uppercase ISO 3166-1 alpha-2 or ''
+  group: string; // raw operator group ('' when ungrouped)
+  region: string; // fallback short code for display when country is empty
+  regionLabel: string; // cluster heading label when no operator groups exist
   os: string;
   arch: string;
+  virt: string;
+  publicRemark: string;
+  privateRemark?: string;
+  cpuName: string;
   cpuModel?: string;
-  cores?: number;
+  cores: number;
   online: boolean;
+  deployed: boolean; // false when cpu_cores === 0 && mem_total === 0 (never connected)
+  hasMetrics: boolean; // false when metrics === null (just connected / waiting for first report)
+  lastSeen: number; // unix sec (0 = never)
+  lastSeenAgo: number | null; // seconds since last report on Hub clock (null = never)
   uptime: number; // seconds
   cpu: number; // 0 - 100
   load: [number, number, number];
@@ -97,20 +124,29 @@ export interface ProbeNode {
   diskTotal: number; // bytes
   netRx: number; // bytes/sec (down)
   netTx: number; // bytes/sec (up)
-  netRxTotal: number; // cumulative bytes
-  netTxTotal: number; // cumulative bytes
-  trafficLimit?: number; // bytes (optional monthly quota)
-  expireAt?: number; // unix ms timestamp
-  pingMs: number; // median/current ping ms
-  pingHistory: number[]; // recent 18 sparkline points
-  packetLoss: number; // 0 - 100 %
-  blockHistory: TelemetryBlockPoint[]; // recent 18 blocks for latency & packet loss
+  monthRx: number; // current billing cycle rx bytes
+  monthTx: number; // current billing cycle tx bytes
+  monthUsed: number; // current cycle used bytes per traffic_mode
+  totalRx: number; // cumulative rx bytes since boot
+  totalTx: number; // cumulative tx bytes since boot
+  trafficLimit: number; // bytes (0 = unlimited)
+  trafficResetDay: number; // 0 = lifetime, 1..31 = monthly billing day
+  trafficMode: TrafficMode;
+  trafficBase: 1000 | 1024;
+  expiresAt: string; // "YYYY-MM-DD" or ""
+  expiresIn: number | null; // integer days on Hub calendar (0 = today, <0 = expired, null = permanent)
+  pingState: PingState;
+  pingMs: number | null; // current multi-probe average RTT ms (null = loading / unconfigured / timeout)
+  pingHistory: number[]; // recent 18 points for KPI sparkline
+  packetLoss: number | null; // 0 - 100 % across all configured probes
+  blockHistory: TelemetryBlockPoint[]; // recent 18 time-bucketed blocks
 }
 
 export interface MetricSample {
   ts: number; // unix ms
   cpu: number;
   memPct: number;
+  diskPct: number;
   netRx: number;
   netTx: number;
 }
@@ -120,7 +156,7 @@ export interface PingCarrierSeries {
   name: string;
   color: string;
   lossPct: number;
-  currentMs: number;
+  currentMs: number | null;
   points: Array<{ ts: number; ms: number | null }>;
 }
 
@@ -129,4 +165,5 @@ export interface NodeMetricsDetail {
   hours: number;
   metrics: MetricSample[];
   probes: PingCarrierSeries[];
+  error?: string;
 }

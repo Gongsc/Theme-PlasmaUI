@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Clock, Plugs } from '@phosphor-icons/react';
-import type { TelemetryBlockPoint } from '../types';
+import type { PingState, TelemetryBlockPoint } from '../types';
 
 export const BLOCK_COUNT = 18;
 
 interface LatencyLossBarProps {
   online: boolean;
-  pingMs: number;
-  packetLoss: number;
+  deployed: boolean;
+  pingState: PingState;
+  pingMs: number | null;
+  packetLoss: number | null;
   blocks: TelemetryBlockPoint[];
 }
 
@@ -17,42 +19,51 @@ interface ActiveTooltip {
   index: number;
   point: TelemetryBlockPoint;
   anchorRect: DOMRect;
-  toneColor: string;
 }
 
-export function getLatencyTone(online: boolean, ms: number): {
+export function getLatencyTone(
+  point: TelemetryBlockPoint,
+  ready: boolean
+): {
   cls: string;
   hex: string;
 } {
-  if (!online || ms <= 0) {
+  if (!ready || point.empty) {
     return { cls: 'pp-cell--offline', hex: '#475569' };
   }
-  if (ms < 85) {
+  if (point.pingMs === null || point.pingMs <= 0) {
+    return { cls: 'pp-cell--crit', hex: '#ef4444' };
+  }
+  if (point.pingMs < 85) {
     return { cls: 'pp-cell--good', hex: '#22bc66' };
   }
-  if (ms <= 175) {
+  if (point.pingMs <= 175) {
     return { cls: 'pp-cell--warn', hex: '#dfab11' };
   }
   return { cls: 'pp-cell--crit', hex: '#ef4444' };
 }
 
-export function getLossTone(online: boolean, lossPct: number): {
+export function getLossTone(
+  point: TelemetryBlockPoint,
+  ready: boolean
+): {
   cls: string;
   hex: string;
 } {
-  if (!online) {
+  if (!ready || point.empty || point.lossPct === null) {
     return { cls: 'pp-cell--offline', hex: '#475569' };
   }
-  if (lossPct <= 0.01) {
+  if (point.lossPct <= 0.01) {
     return { cls: 'pp-cell--good', hex: '#22bc66' };
   }
-  if (lossPct < 8) {
+  if (point.lossPct < 10) {
     return { cls: 'pp-cell--warn', hex: '#dfab11' };
   }
   return { cls: 'pp-cell--crit', hex: '#ef4444' };
 }
 
 function formatSampleTime(ts: number): string {
+  if (!ts) return '暂无采样';
   const d = new Date(ts);
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
@@ -62,26 +73,29 @@ function formatSampleTime(ts: number): string {
 
 export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
   online,
+  deployed,
+  pingState,
   pingMs,
   packetLoss,
   blocks,
 }) => {
   const [tooltip, setTooltip] = useState<ActiveTooltip | null>(null);
+  const ready = deployed && pingState === 'ready';
 
-  // Normalize to exact 18 blocks
+  // Pad missing older slots with explicit `empty: true` rather than fabricating historical values
   const normalizedBlocks: TelemetryBlockPoint[] =
     blocks.length >= BLOCK_COUNT
       ? blocks.slice(-BLOCK_COUNT)
       : [
-          ...Array.from({ length: BLOCK_COUNT - blocks.length }, (_, i) => ({
-            ts: Date.now() - (BLOCK_COUNT - i) * 2000,
-            pingMs,
-            lossPct: packetLoss,
+          ...Array.from({ length: BLOCK_COUNT - blocks.length }, () => ({
+            ts: 0,
+            pingMs: null,
+            lossPct: null,
+            empty: true,
           })),
           ...blocks,
         ];
 
-  // WCAG 1.4.13: Dismissible with Escape key without moving hover or focus
   useEffect(() => {
     if (!tooltip) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -100,7 +114,6 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
     };
   }, [tooltip]);
 
-  // Keep live value synced if WebSocket updates while hovering a block index
   const livePoint =
     tooltip != null ? (normalizedBlocks[tooltip.index] ?? tooltip.point) : null;
 
@@ -108,7 +121,6 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
     kind: 'ping' | 'loss',
     index: number,
     point: TelemetryBlockPoint,
-    toneColor: string,
     el: HTMLElement
   ) => {
     setTooltip({
@@ -116,8 +128,43 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
       index,
       point,
       anchorRect: el.getBoundingClientRect(),
-      toneColor,
     });
+  };
+
+  const renderLatencyReadout = () => {
+    if (!deployed || pingState === 'unconfigured') {
+      return <strong>—</strong>;
+    }
+    if (pingState === 'loading' && blocks.length === 0) {
+      return <strong>…</strong>;
+    }
+    if (pingMs === null) {
+      return <strong>{online ? '超时' : '—'}</strong>;
+    }
+    return (
+      <>
+        <strong>{pingMs}</strong>
+        <small>ms</small>
+      </>
+    );
+  };
+
+  const renderLossReadout = () => {
+    if (!deployed || pingState === 'unconfigured') {
+      return <strong>—</strong>;
+    }
+    if (pingState === 'loading' && blocks.length === 0) {
+      return <strong>…</strong>;
+    }
+    if (packetLoss === null) {
+      return <strong>—</strong>;
+    }
+    return (
+      <>
+        <strong>{packetLoss.toFixed(1)}</strong>
+        <small>%</small>
+      </>
+    );
   };
 
   return (
@@ -129,17 +176,20 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
             <Clock size={14} weight="regular" aria-hidden="true" />
             <span>延迟</span>
           </span>
-          <span className="pp-latloss-readout pp-mono">
-            <strong>{online ? pingMs : '—'}</strong>
-            <small>ms</small>
-          </span>
+          <span className="pp-latloss-readout pp-mono">{renderLatencyReadout()}</span>
         </div>
 
         <div className="pp-cell-strip" role="group" aria-label="最近 18 次延迟采样方格">
           {normalizedBlocks.map((pt, idx) => {
-            const tone = getLatencyTone(online, pt.pingMs);
+            const tone = getLatencyTone(pt, ready);
             const isHovered = tooltip?.kind === 'ping' && tooltip.index === idx;
-            const label = `${formatSampleTime(pt.ts)} 延迟 ${online ? `${pt.pingMs} ms` : '离线'}`;
+            const valText =
+              !ready || pt.empty
+                ? '无采样'
+                : pt.pingMs === null
+                  ? '请求超时'
+                  : `${pt.pingMs} ms`;
+            const label = `${formatSampleTime(pt.ts)} 延迟 ${valText}`;
             return (
               <span
                 key={`ping-${idx}`}
@@ -147,10 +197,10 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
                 role="img"
                 aria-label={label}
                 className={`pp-cell ${tone.cls} ${isHovered ? 'pp-cell--active' : ''}`}
-                onPointerEnter={(e) => openTip('ping', idx, pt, tone.hex, e.currentTarget)}
+                onPointerEnter={(e) => openTip('ping', idx, pt, e.currentTarget)}
                 onPointerMove={(e) => {
                   if (tooltip?.kind !== 'ping' || tooltip.index !== idx) {
-                    openTip('ping', idx, pt, tone.hex, e.currentTarget);
+                    openTip('ping', idx, pt, e.currentTarget);
                   }
                 }}
                 onPointerLeave={() =>
@@ -158,7 +208,7 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
                     prev?.kind === 'ping' && prev.index === idx ? null : prev
                   )
                 }
-                onFocus={(e) => openTip('ping', idx, pt, tone.hex, e.currentTarget)}
+                onFocus={(e) => openTip('ping', idx, pt, e.currentTarget)}
                 onBlur={() =>
                   setTooltip((prev) =>
                     prev?.kind === 'ping' && prev.index === idx ? null : prev
@@ -177,17 +227,16 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
             <Plugs size={14} weight="regular" aria-hidden="true" />
             <span>丢包</span>
           </span>
-          <span className="pp-latloss-readout pp-mono">
-            <strong>{online ? packetLoss.toFixed(1) : '—'}</strong>
-            <small>%</small>
-          </span>
+          <span className="pp-latloss-readout pp-mono">{renderLossReadout()}</span>
         </div>
 
         <div className="pp-cell-strip" role="group" aria-label="最近 18 次丢包采样方格">
           {normalizedBlocks.map((pt, idx) => {
-            const tone = getLossTone(online, pt.lossPct);
+            const tone = getLossTone(pt, ready);
             const isHovered = tooltip?.kind === 'loss' && tooltip.index === idx;
-            const label = `${formatSampleTime(pt.ts)} 丢包 ${online ? `${pt.lossPct.toFixed(1)}%` : '离线'}`;
+            const valText =
+              !ready || pt.empty || pt.lossPct === null ? '无采样' : `${pt.lossPct.toFixed(1)}%`;
+            const label = `${formatSampleTime(pt.ts)} 丢包 ${valText}`;
             return (
               <span
                 key={`loss-${idx}`}
@@ -195,10 +244,10 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
                 role="img"
                 aria-label={label}
                 className={`pp-cell ${tone.cls} ${isHovered ? 'pp-cell--active' : ''}`}
-                onPointerEnter={(e) => openTip('loss', idx, pt, tone.hex, e.currentTarget)}
+                onPointerEnter={(e) => openTip('loss', idx, pt, e.currentTarget)}
                 onPointerMove={(e) => {
                   if (tooltip?.kind !== 'loss' || tooltip.index !== idx) {
-                    openTip('loss', idx, pt, tone.hex, e.currentTarget);
+                    openTip('loss', idx, pt, e.currentTarget);
                   }
                 }}
                 onPointerLeave={() =>
@@ -206,7 +255,7 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
                     prev?.kind === 'loss' && prev.index === idx ? null : prev
                   )
                 }
-                onFocus={(e) => openTip('loss', idx, pt, tone.hex, e.currentTarget)}
+                onFocus={(e) => openTip('loss', idx, pt, e.currentTarget)}
                 onBlur={() =>
                   setTooltip((prev) =>
                     prev?.kind === 'loss' && prev.index === idx ? null : prev
@@ -218,7 +267,6 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
         </div>
       </div>
 
-      {/* Instant 0ms Floating Portal Tooltip */}
       {tooltip &&
         livePoint &&
         typeof document !== 'undefined' &&
@@ -226,7 +274,8 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
           <InstantCellTooltip
             kind={tooltip.kind}
             point={livePoint}
-            online={online}
+            pingState={pingState}
+            deployed={deployed}
             rect={tooltip.anchorRect}
           />,
           document.body
@@ -238,32 +287,42 @@ export const LatencyLossBar: React.FC<LatencyLossBarProps> = ({
 interface InstantCellTooltipProps {
   kind: 'ping' | 'loss';
   point: TelemetryBlockPoint;
-  online: boolean;
+  pingState: PingState;
+  deployed: boolean;
   rect: DOMRect;
 }
 
 const InstantCellTooltip: React.FC<InstantCellTooltipProps> = ({
   kind,
   point,
-  online,
+  pingState,
+  deployed,
   rect,
 }) => {
+  const ready = deployed && pingState === 'ready';
   const rawCenterX = rect.left + rect.width / 2;
-  const clampedX = Math.min(window.innerWidth - 96, Math.max(96, rawCenterX));
-  const flipBelow = rect.top < 62;
+  const clampedX = Math.min(window.innerWidth - 115, Math.max(115, rawCenterX));
+  const flipBelow = rect.top < 110;
   const topPx = flipBelow ? rect.bottom + 8 : rect.top - 8;
 
   const tone =
-    kind === 'ping'
-      ? getLatencyTone(online, point.pingMs)
-      : getLossTone(online, point.lossPct);
+    kind === 'ping' ? getLatencyTone(point, ready) : getLossTone(point, ready);
 
-  const metricTitle = kind === 'ping' ? '延迟' : '丢包';
-  const metricValue = !online
-    ? '节点离线'
-    : kind === 'ping'
-      ? `${point.pingMs} ms`
-      : `${point.lossPct.toFixed(1)} %`;
+  const metricTitle = kind === 'ping' ? '平均延迟' : '周期丢包';
+  let metricValue: string;
+  if (!deployed) {
+    metricValue = '节点未接入';
+  } else if (pingState === 'unconfigured') {
+    metricValue = '未配置探测';
+  } else if (pingState === 'loading') {
+    metricValue = '读取中…';
+  } else if (point.empty) {
+    metricValue = '无历史采样';
+  } else if (kind === 'ping') {
+    metricValue = point.pingMs === null ? '请求超时' : `${point.pingMs} ms`;
+  } else {
+    metricValue = point.lossPct === null ? '—' : `${point.lossPct.toFixed(1)} %`;
+  }
 
   return (
     <div
@@ -283,7 +342,27 @@ const InstantCellTooltip: React.FC<InstantCellTooltipProps> = ({
         <span className="pp-cell-tooltip-name">{metricTitle}</span>
         <strong className="pp-cell-tooltip-val pp-mono">{metricValue}</strong>
       </div>
-      <div className="pp-cell-tooltip-time pp-mono">{formatSampleTime(point.ts)}</div>
+
+      {ready && !point.empty && point.carriers && point.carriers.length > 0 && (
+        <div className="pp-cell-tooltip-carriers pp-mono">
+          {point.carriers.slice(0, 5).map((c) => (
+            <div key={c.name} className="pp-cell-tooltip-carrier">
+              <span>{c.name}</span>
+              <strong>
+                {kind === 'ping'
+                  ? c.ms === null
+                    ? '超时'
+                    : `${c.ms} ms`
+                  : `${c.lossPct.toFixed(0)}%`}
+              </strong>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {point.ts > 0 && (
+        <div className="pp-cell-tooltip-time pp-mono">{formatSampleTime(point.ts)}</div>
+      )}
     </div>
   );
 };

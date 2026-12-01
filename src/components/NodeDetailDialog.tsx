@@ -1,8 +1,16 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { X } from '@phosphor-icons/react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowClockwise, X } from '@phosphor-icons/react';
 import type { NodeMetricsDetail, ProbeNode } from '../types';
 import { fetchNodeHistory } from '../services/monitorApi';
-import { formatBytes, formatRate, formatUptime } from '../utils/format';
+import {
+  buildHistoryWindows,
+  formatBytes,
+  formatExpiryBadge,
+  formatNodeStatusBadge,
+  formatRate,
+  formatUptime,
+  osName,
+} from '../utils/format';
 
 interface NodeDetailDialogProps {
   node: ProbeNode | null;
@@ -10,13 +18,6 @@ interface NodeDetailDialogProps {
   isLiveDemo: boolean;
   onClose: () => void;
 }
-
-const WINDOWS = [
-  { hours: 1, label: '1h' },
-  { hours: 6, label: '6h' },
-  { hours: 24, label: '24h' },
-  { hours: 168, label: '7d' },
-];
 
 export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
   node,
@@ -26,13 +27,31 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [hours, setHours] = useState<number>(24);
+
+  const availableWindows = useMemo(
+    () => buildHistoryWindows(retentionDays),
+    [retentionDays]
+  );
+
+  const [hours, setHours] = useState<number>(() => {
+    const preferred = availableWindows.find((w) => w.hours === 24);
+    return preferred ? preferred.hours : availableWindows[availableWindows.length - 1]?.hours ?? 24;
+  });
+
   const [detail, setDetail] = useState<NodeMetricsDetail | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [reloadSeq, setReloadSeq] = useState<number>(0);
 
-  const maxHours = Math.max(1, retentionDays * 24);
-  const availableWindows = WINDOWS.filter((w) => w.hours <= maxHours);
+  // Keep selected window valid whenever `retentionDays` updates from `/api/me`
+  useEffect(() => {
+    if (!availableWindows.some((w) => w.hours === hours)) {
+      const preferred = availableWindows.find((w) => w.hours === 24);
+      setHours(
+        preferred ? preferred.hours : availableWindows[availableWindows.length - 1]?.hours ?? 24
+      );
+    }
+  }, [availableWindows, hours]);
 
   // Open via showModal() + Safari light-dismiss fallback per `light-dismiss-a-dialog`
   useEffect(() => {
@@ -74,6 +93,7 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
     if (!node) return;
     let active = true;
     setLoading(true);
+    setHoverIdx(null);
     fetchNodeHistory(node, hours, isLiveDemo).then((res) => {
       if (active) {
         setDetail(res);
@@ -83,7 +103,11 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
     return () => {
       active = false;
     };
-  }, [node?.id, hours, isLiveDemo]);
+  }, [node?.id, hours, isLiveDemo, reloadSeq]);
+
+  const triggerRetry = useCallback(() => {
+    setReloadSeq((s) => s + 1);
+  }, []);
 
   const formatTimeTick = (ts: number) => {
     const d = new Date(ts);
@@ -93,6 +117,9 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
     return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}h`;
   };
 
+  const statusInfo = node ? formatNodeStatusBadge(node) : null;
+  const expiryInfo = node ? formatExpiryBadge(node.expiresIn) : null;
+
   return (
     <dialog
       ref={dialogRef}
@@ -101,26 +128,53 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
       onClose={onClose}
       {...({ closedby: 'any' } as Record<string, string>)}
     >
-      {node && (
+      {node && statusInfo && (
         <div className="pp-dialog-sheet">
           <header className="pp-dialog-head">
-            <div>
+            <div className="pp-dialog-head-info">
               <div className="pp-dialog-title-row">
+                {node.country && <span className="pp-region-tag pp-mono">{node.country}</span>}
                 <h2 id={titleId} className="pp-dialog-title">
-                  {node.region} · {node.name}
+                  {node.name}
                 </h2>
                 <span
-                  className={`pp-online-pill ${node.online ? 'pp-online-pill--ok' : 'pp-online-pill--off'}`}
+                  className={`pp-online-pill ${
+                    node.online ? 'pp-online-pill--ok' : 'pp-online-pill--off'
+                  }`}
                 >
                   <span className="pp-online-dot" aria-hidden="true" />
-                  {node.online ? 'Online' : 'Offline'}
+                  {statusInfo.label}
                 </span>
               </div>
+
               <p className="pp-dialog-sub pp-mono">
-                {node.cpuModel ? `${node.cpuModel} · ` : ''}
-                {node.os} ({node.arch}) · RAM {formatBytes(node.memTotal, 0)} · NVMe{' '}
-                {formatBytes(node.diskTotal, 0)} · Uptime {formatUptime(node.uptime)}
+                {[
+                  node.cpuModel,
+                  node.deployed
+                    ? `${osName(node.os)}${node.arch ? ` (${node.arch})` : ''}`
+                    : '尚未接入上报',
+                  node.virt ? node.virt.toUpperCase() : '',
+                  node.memTotal > 0 ? `RAM ${formatBytes(node.memTotal, 0, 1024)}` : '',
+                  node.diskTotal > 0 ? `Disk ${formatBytes(node.diskTotal, 0, 1024)}` : '',
+                  node.uptime > 0 ? `在线 ${formatUptime(node.uptime)}` : '',
+                  expiryInfo ? expiryInfo.text : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
+
+              {(node.publicRemark || node.privateRemark) && (
+                <div className="pp-dialog-remarks">
+                  {node.publicRemark && (
+                    <span className="pp-dialog-remark-pill">{node.publicRemark}</span>
+                  )}
+                  {node.privateRemark && (
+                    <span className="pp-dialog-remark-pill pp-dialog-remark-pill--private">
+                      管理员备注：{node.privateRemark}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="pp-dialog-controls">
@@ -153,25 +207,39 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
             <div className="pp-mini-stat">
               <span>Load (1 / 5 / 15m)</span>
               <strong>
-                {node.load[0].toFixed(2)} / {node.load[1].toFixed(2)} / {node.load[2].toFixed(2)}
+                {node.hasMetrics
+                  ? `${node.load[0].toFixed(2)} / ${node.load[1].toFixed(2)} / ${node.load[2].toFixed(2)}`
+                  : '—'}
               </strong>
             </div>
             <div className="pp-mini-stat">
               <span>Memory / Swap</span>
               <strong>
-                {formatBytes(node.memUsed, 1)} / {formatBytes(node.swapUsed, 1)}
+                {node.hasMetrics
+                  ? `${formatBytes(node.memUsed, 1, 1024)} / ${
+                      node.swapTotal > 0 ? formatBytes(node.swapUsed, 1, 1024) : '无 Swap'
+                    }`
+                  : '—'}
               </strong>
             </div>
             <div className="pp-mini-stat">
-              <span>Live Throughput</span>
+              <span>实时上下行速率</span>
               <strong>
-                ↑ {formatRate(node.netTx)} · ↓ {formatRate(node.netRx)}
+                {node.online && node.hasMetrics
+                  ? `↑ ${formatRate(node.netTx)} · ↓ ${formatRate(node.netRx)}`
+                  : '—'}
               </strong>
             </div>
             <div className="pp-mini-stat">
-              <span>Cumulative RX / TX</span>
+              <span>
+                {node.trafficLimit > 0 ? '周期流量 / 配额' : '累计流量 (↓RX / ↑TX)'}
+              </span>
               <strong>
-                ↓ {formatBytes(node.netRxTotal, 1)} · ↑ {formatBytes(node.netTxTotal, 1)}
+                {node.deployed
+                  ? node.trafficLimit > 0
+                    ? `${formatBytes(node.monthUsed, 1, node.trafficBase)} / ${formatBytes(node.trafficLimit, 1, node.trafficBase)}`
+                    : `↓ ${formatBytes(node.totalRx, 1, node.trafficBase)} · ↑ ${formatBytes(node.totalTx, 1, node.trafficBase)}`
+                  : '—'}
               </strong>
             </div>
           </div>
@@ -181,7 +249,7 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
             <section className="pp-chart-box" aria-label="资源历史曲线">
               <div className="pp-chart-head">
                 <div className="pp-chart-title">
-                  Resource History{' '}
+                  资源负载历史{' '}
                   <span className="pp-mono">/api/nodes/{node.id}/metrics</span>
                 </div>
                 <div className="pp-chart-legend pp-mono">
@@ -189,19 +257,33 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
                     <i style={{ background: '#67e8f9' }} /> CPU{' '}
                     {hoverIdx != null && detail?.metrics[hoverIdx]
                       ? `${detail.metrics[hoverIdx].cpu.toFixed(1)}%`
-                      : `${node.cpu.toFixed(1)}%`}
+                      : node.hasMetrics
+                        ? `${node.cpu.toFixed(1)}%`
+                        : '—'}
                   </span>
                   <span>
-                    <i style={{ background: '#a78bfa' }} /> Memory{' '}
+                    <i style={{ background: '#a78bfa' }} /> 内存{' '}
                     {hoverIdx != null && detail?.metrics[hoverIdx]
                       ? `${detail.metrics[hoverIdx].memPct.toFixed(1)}%`
-                      : `${((node.memUsed / Math.max(1, node.memTotal)) * 100).toFixed(1)}%`}
+                      : node.hasMetrics
+                        ? `${((node.memUsed / Math.max(1, node.memTotal)) * 100).toFixed(1)}%`
+                        : '—'}
                   </span>
                 </div>
               </div>
 
               {loading || !detail ? (
                 <div className="pp-chart-skeleton">正在同步采样序列…</div>
+              ) : detail.error ? (
+                <div className="pp-chart-skeleton pp-chart-skeleton--err">
+                  <span>{detail.error}</span>
+                  <button type="button" className="pp-pill-btn" onClick={triggerRetry}>
+                    <ArrowClockwise size={13} aria-hidden="true" />
+                    <span>重试</span>
+                  </button>
+                </div>
+              ) : detail.metrics.length < 2 ? (
+                <div className="pp-chart-skeleton">当前时间窗口暂无足够资源采样记录</div>
               ) : (
                 <DualAreaChart
                   samples={detail.metrics}
@@ -212,18 +294,20 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
               )}
             </section>
 
-            {/* Chart 2: 3-Carrier TCP Ping & Packet Loss */}
-            <section className="pp-chart-box" aria-label="三网延迟与丢包率曲线">
+            {/* Chart 2: Multi-Carrier Ping & Packet Loss */}
+            <section className="pp-chart-box" aria-label="网络延迟与丢包率曲线">
               <div className="pp-chart-head">
-                <div className="pp-chart-title">3-Carrier TCP Ping &amp; Packet Loss</div>
+                <div className="pp-chart-title">多线探测延迟与丢包率</div>
                 <div className="pp-chart-legend pp-mono">
                   {detail?.probes.map((p) => {
                     const hoveredMs =
-                      hoverIdx != null ? p.points[hoverIdx]?.ms : p.currentMs;
+                      hoverIdx != null && p.points[hoverIdx]
+                        ? p.points[hoverIdx].ms
+                        : p.currentMs;
                     return (
                       <span key={p.id}>
                         <i style={{ background: p.color }} /> {p.name}{' '}
-                        {hoveredMs != null ? `${hoveredMs}ms` : '丢包'} ({p.lossPct}% loss)
+                        {hoveredMs != null ? `${hoveredMs}ms` : '超时'} (丢 {p.lossPct}%)
                       </span>
                     );
                   })}
@@ -232,6 +316,10 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
 
               {loading || !detail ? (
                 <div className="pp-chart-skeleton">正在计算延迟曲线…</div>
+              ) : detail.error ? (
+                <div className="pp-chart-skeleton">{detail.error}</div>
+              ) : detail.probes.length === 0 ? (
+                <div className="pp-chart-skeleton">该节点暂未配置网络探测任务或尚无记录</div>
               ) : (
                 <MultiLinePingChart
                   probes={detail.probes}
@@ -289,7 +377,14 @@ const DualAreaChart: React.FC<DualAreaChartProps> = ({
     .join(' ');
   const memArea = `${memPath} L${xOf(samples.length - 1).toFixed(1)},${padT + plotH} L${padL},${padT + plotH} Z`;
 
-  const ticks = [0, Math.floor(samples.length * 0.33), Math.floor(samples.length * 0.66), samples.length - 1];
+  const ticks = Array.from(
+    new Set([
+      0,
+      Math.floor(samples.length * 0.33),
+      Math.floor(samples.length * 0.66),
+      samples.length - 1,
+    ])
+  );
 
   return (
     <svg
@@ -376,26 +471,40 @@ const MultiLinePingChart: React.FC<MultiLinePingChartProps> = ({
 }) => {
   const W = 720;
   const H = 155;
-  const padL = 38;
+  const padL = 42;
   const padR = 14;
   const padT = 12;
   const padB = 24;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
-  const len = probes[0]?.points.length ?? 0;
+  const primarySerie = probes.reduce(
+    (best, cur) => (cur.points.length > best.points.length ? cur : best),
+    probes[0]
+  );
+  const len = primarySerie?.points.length ?? 0;
   if (len < 2) return null;
 
-  const allMs = probes.flatMap((p) => p.points.map((pt) => pt.ms).filter((v): v is number => v != null));
-  const minMs = Math.max(0, Math.floor((Math.min(...allMs) - 6) / 5) * 5);
-  const maxMs = Math.ceil((Math.max(...allMs) + 8) / 5) * 5;
+  const allMs = probes.flatMap((p) =>
+    p.points.map((pt) => pt.ms).filter((v): v is number => v != null)
+  );
+  const minMs = allMs.length > 0 ? Math.max(0, Math.floor((Math.min(...allMs) - 6) / 5) * 5) : 0;
+  const maxMs = allMs.length > 0 ? Math.ceil((Math.max(...allMs) + 8) / 5) * 5 : 100;
   const span = Math.max(15, maxMs - minMs);
 
-  const xOf = (i: number) => padL + (i / (len - 1)) * plotW;
+  const minTs = primarySerie.points[0].ts;
+  const maxTs = primarySerie.points[len - 1].ts;
+  const tsSpan = Math.max(1, maxTs - minTs);
+
+  const xByTs = (ts: number, fallbackIdx: number, serieLen: number) =>
+    tsSpan > 1
+      ? padL + Math.min(1, Math.max(0, (ts - minTs) / tsSpan)) * plotW
+      : padL + (fallbackIdx / Math.max(1, serieLen - 1)) * plotW;
+
   const yOf = (ms: number) => padT + plotH - ((ms - minMs) / span) * plotH;
 
   const yTicks = [minMs, Math.round(minMs + span / 2), maxMs];
-  const xTicks = [0, Math.floor(len * 0.5), len - 1];
+  const xTicks = Array.from(new Set([0, Math.floor(len * 0.5), len - 1]));
 
   return (
     <svg
@@ -431,31 +540,35 @@ const MultiLinePingChart: React.FC<MultiLinePingChartProps> = ({
             }
             const cmd = started ? 'L' : 'M';
             started = true;
-            return `${cmd}${xOf(i).toFixed(1)},${yOf(pt.ms).toFixed(1)}`;
+            return `${cmd}${xByTs(pt.ts, i, serie.points.length).toFixed(1)},${yOf(pt.ms).toFixed(1)}`;
           })
           .filter(Boolean)
           .join(' ');
         return <path key={serie.id} d={d} fill="none" stroke={serie.color} strokeWidth="1.8" />;
       })}
 
-      {hoverIdx != null && (
+      {hoverIdx != null && primarySerie.points[hoverIdx] && (
         <g>
           <line
-            x1={xOf(hoverIdx)}
+            x1={xByTs(primarySerie.points[hoverIdx].ts, hoverIdx, len)}
             y1={padT}
-            x2={xOf(hoverIdx)}
+            x2={xByTs(primarySerie.points[hoverIdx].ts, hoverIdx, len)}
             y2={padT + plotH}
             stroke="rgba(238,244,246,0.35)"
             strokeDasharray="3 3"
           />
           {probes.map((serie) => {
-            const ms = serie.points[hoverIdx]?.ms;
-            if (ms == null) return null;
+            const idx = Math.min(
+              serie.points.length - 1,
+              Math.round((hoverIdx / Math.max(1, len - 1)) * Math.max(0, serie.points.length - 1))
+            );
+            const pt = serie.points[idx];
+            if (!pt || pt.ms == null) return null;
             return (
               <circle
                 key={serie.id}
-                cx={xOf(hoverIdx)}
-                cy={yOf(ms)}
+                cx={xByTs(pt.ts, idx, serie.points.length)}
+                cy={yOf(pt.ms)}
                 r="3.5"
                 fill={serie.color}
               />
@@ -467,12 +580,12 @@ const MultiLinePingChart: React.FC<MultiLinePingChartProps> = ({
       {xTicks.map((idx) => (
         <text
           key={idx}
-          x={xOf(idx)}
+          x={xByTs(primarySerie.points[idx].ts, idx, len)}
           y={H - 5}
           textAnchor={idx === 0 ? 'start' : idx === len - 1 ? 'end' : 'middle'}
           className="pp-svg-tick"
         >
-          {idx === len - 1 ? 'Now' : formatTick(probes[0].points[idx].ts)}
+          {idx === len - 1 ? 'Now' : formatTick(primarySerie.points[idx].ts)}
         </text>
       ))}
     </svg>

@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PlasmaProvider, usePlasmaRuntime, type Offset } from '@cruxgarden/plasma-ui';
-import { ArrowsInCardinal, ArrowsOutCardinal, GridFour, MagnifyingGlass } from '@phosphor-icons/react';
+import {
+  ArrowClockwise,
+  ArrowsInCardinal,
+  ArrowsOutCardinal,
+  GridFour,
+  MagnifyingGlass,
+  WarningCircle,
+} from '@phosphor-icons/react';
 import type {
   LayoutMode,
   PlasmaShaderParams,
@@ -9,11 +16,15 @@ import type {
   RenderEngineMode,
   SiteInfo,
   ThemeCustomConfig,
+  WsConnectionState,
 } from './types';
 import { PRESET_ORDER, PRESETS } from './presets';
 import {
-  fetchInitialNodes,
-  fetchSiteAndConfig,
+  bootstrapMonitorApp,
+  DEFAULT_THEME_CONFIG,
+  extractNodeGroups,
+  hydrateNodesPingSummary,
+  saveSiteThemeConfig,
   subscribeLiveSnapshots,
 } from './services/monitorApi';
 import { Navbar } from './components/Navbar';
@@ -24,6 +35,7 @@ import { NodeDetailDialog } from './components/NodeDetailDialog';
 
 const STORAGE_PRESET_KEY = 'plasmaprobe:preset';
 const STORAGE_LAYOUT_KEY = 'plasmaprobe:layout';
+const STORAGE_SUMMARY_KEY = 'plasmaprobe:show-summary';
 const STORAGE_OFFSETS_KEY = 'plasmaprobe:stage-offsets';
 
 function readInitialPreset(fallback: PresetKey): PresetKey {
@@ -43,10 +55,11 @@ function readInitialPreset(fallback: PresetKey): PresetKey {
   return fallback;
 }
 
-/**
- * Triggers a gentle canvas ripple when clicking empty space, matching
- * the tactile interaction of https://cruxgarden.github.io/plasma-ui/#playground
- */
+function parseRouteNodeId(pathname: string): string | null {
+  const m = /^\/node\/([^/?#]+)\/?$/.exec(pathname);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
 const CanvasPulseListener: React.FC = () => {
   const runtime = usePlasmaRuntime();
 
@@ -73,19 +86,16 @@ const CanvasPulseListener: React.FC = () => {
 export const App: React.FC = () => {
   const [site, setSite] = useState<SiteInfo>({
     siteName: 'PlasmaProbe',
+    version: '',
     loggedIn: false,
     publicEnabled: true,
     retentionDays: 7,
     isLiveDemo: true,
   });
-  const [themeCfg, setThemeCfg] = useState<ThemeCustomConfig>({
-    default_preset: 'lumen',
-    allow_visitor_switch: true,
-    default_layout: 'cluster',
-    enable_inspector: true,
-    render_engine: 'auto',
-    admin_path: '/admin',
-  });
+  const [themeCfg, setThemeCfg] = useState<ThemeCustomConfig>(DEFAULT_THEME_CONFIG);
+  const [bootLoading, setBootLoading] = useState<boolean>(true);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootSeq, setBootSeq] = useState<number>(0);
 
   const [presetKey, setPresetKey] = useState<PresetKey>(() => readInitialPreset('lumen'));
   const [shaderParams, setShaderParams] = useState<PlasmaShaderParams>(
@@ -100,16 +110,32 @@ export const App: React.FC = () => {
     }
     return 'cluster';
   });
+  const [showSummary, setShowSummary] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_SUMMARY_KEY);
+      if (saved === 'true') return true;
+      if (saved === 'false') return false;
+    } catch {
+      // Ignore
+    }
+    return true;
+  });
   const [renderEngine, setRenderEngine] = useState<RenderEngineMode>('auto');
   const [isNarrowScreen, setIsNarrowScreen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
 
   const [nodes, setNodes] = useState<ProbeNode[]>([]);
-  const [wsState, setWsState] = useState<'connected' | 'reconnecting' | 'demo'>('demo');
-  const [regionFilter, setRegionFilter] = useState<string>('ALL');
+  const nodesRef = useRef<ProbeNode[]>(nodes);
+  nodesRef.current = nodes;
+
+  const [wsState, setWsState] = useState<WsConnectionState>('demo');
+  // `null` = 全部, `""` = 未分组, non-empty string = operator `node.group`
+  const [groupFilter, setGroupFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseRouteNodeId(window.location.pathname) : null
+  );
 
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageOffsets, setStageOffsets] = useState<Record<string, Offset>>(() => {
@@ -130,43 +156,132 @@ export const App: React.FC = () => {
     return () => mq.removeEventListener('change', update);
   }, []);
 
-  // Load initial site metadata, theme config, and node telemetry
+  // Sync browser back/forward navigation with `/node/{id}` client route
+  useEffect(() => {
+    const onPopState = () => {
+      setSelectedNodeId(parseRouteNodeId(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateToNode = useCallback((nodeId: string | null) => {
+    setSelectedNodeId(nodeId);
+    const search = window.location.search;
+    const targetPath = nodeId ? `/node/${encodeURIComponent(nodeId)}` : '/';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', `${targetPath}${search}`);
+    }
+  }, []);
+
+  // Bootstrap `/api/me`, `/api/themes/plasma-probe/config`, `/api/nodes`, and `/api/ws?gzip`
   useEffect(() => {
     let cleanupWs: (() => void) | undefined;
     let cancelled = false;
 
+    setBootLoading(true);
+    setBootError(null);
+
     (async () => {
-      const [{ site: loadedSite, config }, { nodes: initialNodes, isLiveDemo }] =
-        await Promise.all([fetchSiteAndConfig(), fetchInitialNodes()]);
+      const res = await bootstrapMonitorApp();
       if (cancelled) return;
 
-      setSite({ ...loadedSite, isLiveDemo });
-      setThemeCfg(config);
-      setRenderEngine(config.render_engine);
+      if (res.redirectToAdmin) {
+        window.location.replace('/admin/');
+        return;
+      }
 
-      // Only apply server default preset if visitor hasn't explicitly chosen one
-      const hasUrlOrSaved =
+      setSite(res.site);
+      setThemeCfg(res.config);
+      setRenderEngine(res.config.render_engine);
+
+      const hasUrlOrSavedPreset =
         new URLSearchParams(window.location.search).has('preset') ||
         Boolean(window.location.hash) ||
         Boolean(localStorage.getItem(STORAGE_PRESET_KEY));
-      if (!hasUrlOrSaved) {
-        setPresetKey(config.default_preset);
-        setShaderParams({ ...PRESETS[config.default_preset].shader });
+      if (!hasUrlOrSavedPreset || !res.config.allow_visitor_switch) {
+        setPresetKey(res.config.default_preset);
+        setShaderParams({ ...PRESETS[res.config.default_preset].shader });
       }
 
       if (!localStorage.getItem(STORAGE_LAYOUT_KEY)) {
-        setLayoutMode(config.default_layout);
+        setLayoutMode(res.config.default_layout);
+      }
+      if (localStorage.getItem(STORAGE_SUMMARY_KEY) === null) {
+        setShowSummary(res.config.show_summary);
       }
 
-      setNodes(initialNodes);
-      cleanupWs = subscribeLiveSnapshots(isLiveDemo, setNodes, setWsState);
+      setBootLoading(false);
+
+      if (res.error) {
+        setBootError(res.error);
+        return;
+      }
+
+      setNodes(res.nodes);
+      cleanupWs = subscribeLiveSnapshots(res.site.isLiveDemo, setNodes, setWsState);
     })();
 
     return () => {
       cancelled = true;
       cleanupWs?.();
     };
-  }, []);
+  }, [bootSeq]);
+
+  // Hydrate 18-block latency & packet-loss bars on real Monitor Hub deployments:
+  // 1) Immediately hydrate any deployed node still in `pingState === 'loading'`
+  // 2) Refresh all deployed nodes every 60s while page is visible
+  const pendingPingKey = useMemo(() => {
+    if (site.isLiveDemo) return '';
+    return nodes
+      .filter((n) => n.deployed && n.pingState === 'loading')
+      .map((n) => n.id)
+      .join(',');
+  }, [site.isLiveDemo, nodes]);
+
+  const applyPingPatch = useCallback(
+    (
+      nodeId: string,
+      patch: Pick<ProbeNode, 'pingState' | 'pingMs' | 'packetLoss' | 'pingHistory' | 'blockHistory'>
+    ) => {
+      setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)));
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (site.isLiveDemo || !pendingPingKey) return;
+    const signal = { cancelled: false };
+    const targets = pendingPingKey.split(',').map((id) => ({
+      id,
+      retentionDays: site.retentionDays,
+    }));
+    void hydrateNodesPingSummary(targets, signal, applyPingPatch);
+    return () => {
+      signal.cancelled = true;
+    };
+  }, [site.isLiveDemo, site.retentionDays, pendingPingKey, applyPingPatch]);
+
+  useEffect(() => {
+    if (site.isLiveDemo) return;
+    const signal = { cancelled: false };
+
+    const refreshAll = () => {
+      if (document.hidden) return;
+      const targets = nodesRef.current
+        .filter((n) => n.deployed)
+        .map((n) => ({ id: n.id, retentionDays: site.retentionDays }));
+      if (targets.length > 0) {
+        void hydrateNodesPingSummary(targets, signal, applyPingPatch);
+      }
+    };
+
+    const timer = window.setInterval(refreshAll, 60000);
+    return () => {
+      signal.cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [site.isLiveDemo, site.retentionDays, applyPingPatch]);
 
   // Sync CSS variables on document root whenever preset changes
   useEffect(() => {
@@ -183,6 +298,16 @@ export const App: React.FC = () => {
     root.style.setProperty('--pp-lite-bg', tokens.liteGlassBg);
     root.style.setProperty('--pp-lite-shadow', tokens.liteRimShadow);
   }, [presetKey]);
+
+  const selectedNode = useMemo(
+    () => nodes.find((n) => n.id === selectedNodeId) ?? null,
+    [nodes, selectedNodeId]
+  );
+
+  // Sync `document.title` with `site_name` and currently opened node detail
+  useEffect(() => {
+    document.title = [selectedNode?.name, site.siteName].filter(Boolean).join(' · ');
+  }, [selectedNode?.name, site.siteName]);
 
   const handlePresetChange = useCallback((next: PresetKey) => {
     setPresetKey(next);
@@ -203,9 +328,28 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleShowSummaryChange = useCallback((show: boolean) => {
+    setShowSummary(show);
+    try {
+      localStorage.setItem(STORAGE_SUMMARY_KEY, String(show));
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   const handleEngineChange = useCallback((next: RenderEngineMode) => {
     setRenderEngine(next);
   }, []);
+
+  const handleSaveSiteDefaults = useCallback(async () => {
+    const saved = await saveSiteThemeConfig({
+      default_preset: presetKey,
+      default_layout: layoutMode,
+      show_summary: showSummary,
+      render_engine: renderEngine,
+    });
+    setThemeCfg(saved);
+  }, [presetKey, layoutMode, showSummary, renderEngine]);
 
   const liteMode = useMemo(() => {
     if (renderEngine === 'lite') return true;
@@ -213,48 +357,55 @@ export const App: React.FC = () => {
     return isNarrowScreen;
   }, [renderEngine, isNarrowScreen]);
 
-  const regions = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const n of nodes) {
-      counts.set(n.region, (counts.get(n.region) ?? 0) + 1);
+  // Official Monitor group model: groups in `sort` order; `null` = 全部, `""` = 未分组
+  const { groups, hasUngrouped } = useMemo(() => extractNodeGroups(nodes), [nodes]);
+
+  // Reset groupFilter if that group no longer exists
+  useEffect(() => {
+    if (groupFilter === null) return;
+    if (groupFilter === '' && !hasUngrouped) {
+      setGroupFilter(null);
+    } else if (groupFilter !== '' && !groups.includes(groupFilter)) {
+      setGroupFilter(null);
     }
-    return Array.from(counts.entries()).map(([code, count]) => ({ code, count }));
-  }, [nodes]);
+  }, [groupFilter, groups, hasUngrouped]);
+
+  // Summary strip follows the active group tab per Monitor theme docs
+  const groupScopedNodes = useMemo(() => {
+    if (groupFilter === null) return nodes;
+    return nodes.filter((n) => n.group === groupFilter);
+  }, [nodes, groupFilter]);
 
   const filteredNodes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return nodes.filter((n) => {
-      if (regionFilter !== 'ALL' && n.region !== regionFilter) return false;
-      if (!q) return true;
-      return (
+    if (!q) return groupScopedNodes;
+    return groupScopedNodes.filter(
+      (n) =>
         n.name.toLowerCase().includes(q) ||
-        n.region.toLowerCase().includes(q) ||
-        n.regionLabel.toLowerCase().includes(q) ||
-        n.os.toLowerCase().includes(q)
-      );
-    });
-  }, [nodes, regionFilter, searchQuery]);
+        n.group.toLowerCase().includes(q) ||
+        n.country.toLowerCase().includes(q) ||
+        n.os.toLowerCase().includes(q) ||
+        n.publicRemark.toLowerCase().includes(q)
+    );
+  }, [groupScopedNodes, searchQuery]);
 
   const clusteredGroups = useMemo(() => {
+    const useOperatorGroups = groups.length > 0;
     const map = new Map<string, { code: string; label: string; list: ProbeNode[] }>();
     for (const n of filteredNodes) {
-      const entry = map.get(n.region) ?? {
-        code: n.region,
-        label: n.regionLabel,
+      const key = useOperatorGroups ? n.group || '__ungrouped__' : n.country || 'NODE';
+      const label = useOperatorGroups ? n.group || '未分组' : n.regionLabel;
+      const entry = map.get(key) ?? {
+        code: key,
+        label,
         list: [],
       };
       entry.list.push(n);
-      map.set(n.region, entry);
+      map.set(key, entry);
     }
     return Array.from(map.values());
-  }, [filteredNodes]);
+  }, [filteredNodes, groups.length]);
 
-  const selectedNode = useMemo(
-    () => nodes.find((n) => n.id === selectedNodeId) ?? null,
-    [nodes, selectedNodeId]
-  );
-
-  // Stage mode arrangement helpers
   const saveOffsets = (next: Record<string, Offset>) => {
     setStageOffsets(next);
     try {
@@ -317,6 +468,8 @@ export const App: React.FC = () => {
         onPresetChange={handlePresetChange}
         layoutMode={layoutMode}
         onLayoutChange={handleLayoutChange}
+        showSummary={showSummary}
+        onShowSummaryChange={handleShowSummaryChange}
         liteMode={liteMode}
         renderEngine={renderEngine}
         onEngineChange={handleEngineChange}
@@ -324,159 +477,239 @@ export const App: React.FC = () => {
         shaderParams={shaderParams}
         onShaderChange={(patch) => setShaderParams((prev) => ({ ...prev, ...patch }))}
         onShaderReset={() => setShaderParams({ ...PRESETS[presetKey].shader })}
-        adminPath={themeCfg.admin_path}
         loggedIn={site.loggedIn}
+        isLiveDemo={site.isLiveDemo}
+        onSaveSiteDefaults={handleSaveSiteDefaults}
+        onHomeClick={() => navigateToNode(null)}
       />
 
       <main className="pp-container">
-        <KpiStrip nodes={nodes} liteMode={liteMode} />
-
-        {/* Filter & Search Bar */}
-        <div className="pp-toolbar">
-          <div className="pp-region-pills" role="group" aria-label="按地域筛选节点">
+        {bootError ? (
+          <section className="pp-error-banner" role="alert">
+            <div className="pp-error-banner-left">
+              <WarningCircle size={20} weight="fill" aria-hidden="true" />
+              <div>
+                <strong>无法加载节点监控数据</strong>
+                <p>{bootError}</p>
+              </div>
+            </div>
             <button
               type="button"
-              className="pp-filter-pill"
-              aria-pressed={regionFilter === 'ALL'}
-              onClick={() => setRegionFilter('ALL')}
+              className="pp-pill-btn"
+              onClick={() => setBootSeq((s) => s + 1)}
             >
-              <span>All</span>
-              <em className="pp-mono">{nodes.length}</em>
+              <ArrowClockwise size={14} aria-hidden="true" />
+              <span>重试连接</span>
             </button>
-            {regions.map((r) => (
-              <button
-                key={r.code}
-                type="button"
-                className="pp-filter-pill"
-                aria-pressed={regionFilter === r.code}
-                onClick={() => setRegionFilter(r.code)}
-              >
-                <span>{r.code}</span>
-                <em className="pp-mono">{r.count}</em>
-              </button>
-            ))}
-          </div>
+          </section>
+        ) : (
+          <>
+            {showSummary && <KpiStrip nodes={groupScopedNodes} liteMode={liteMode} />}
 
-          <div className="pp-toolbar-right">
-            <label className="pp-search-box" aria-label="搜索节点名称或系统">
-              <MagnifyingGlass size={14} aria-hidden="true" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="筛选节点 / 系统…"
-              />
-            </label>
-          </div>
-        </div>
+            {/* Filter & Search Bar */}
+            {(groups.length > 0 || nodes.length > 1) && (
+              <div className="pp-toolbar">
+                {groups.length > 0 ? (
+                  <div className="pp-region-pills" role="group" aria-label="按节点分组筛选">
+                    <button
+                      type="button"
+                      className="pp-filter-pill"
+                      aria-pressed={groupFilter === null}
+                      onClick={() => setGroupFilter(null)}
+                    >
+                      <span>全部</span>
+                      <em className="pp-mono">{nodes.length}</em>
+                    </button>
+                    {groups.map((grpName) => {
+                      const cnt = nodes.filter((n) => n.group === grpName).length;
+                      return (
+                        <button
+                          key={`grp-${grpName}`}
+                          type="button"
+                          className="pp-filter-pill"
+                          aria-pressed={groupFilter === grpName}
+                          onClick={() => setGroupFilter(grpName)}
+                        >
+                          <span>{grpName}</span>
+                          <em className="pp-mono">{cnt}</em>
+                        </button>
+                      );
+                    })}
+                    {hasUngrouped && (
+                      <button
+                        type="button"
+                        className="pp-filter-pill"
+                        aria-pressed={groupFilter === ''}
+                        onClick={() => setGroupFilter('')}
+                      >
+                        <span>未分组</span>
+                        <em className="pp-mono">
+                          {nodes.filter((n) => n.group === '').length}
+                        </em>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div />
+                )}
 
-        {/* Main Workspace */}
-        <div className="pp-workspace">
-          <div className="pp-nodes-area">
-            {layoutMode === 'cluster' && (
-              <div className="pp-clusters">
-                {clusteredGroups.map((grp) => (
-                  <section
-                    key={grp.code}
-                    className="pp-cluster-section"
-                    aria-label={`${grp.label} 机群`}
-                  >
-                    <div className="pp-cluster-header">
-                      <h2 className="pp-cluster-title">{grp.label}</h2>
-                      <span className="pp-cluster-sub pp-mono">
-                        {grp.list.length} {grp.list.length > 1 ? 'nodes · 液态桥接' : 'node · 独立液滴'}
-                      </span>
-                    </div>
-                    <div className="pp-cluster-grid">
-                      {grp.list.map((node) => (
-                        <NodeCard
-                          key={node.id}
-                          node={node}
-                          liteMode={liteMode}
-                          fuse={grp.list.length > 1}
-                          group={grp.code}
-                          onSelect={(n) => setSelectedNodeId(n.id)}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ))}
+                <div className="pp-toolbar-right">
+                  <label className="pp-search-box" aria-label="搜索节点名称、系统或备注">
+                    <MagnifyingGlass size={14} aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="筛选节点 / 系统 / 备注…"
+                    />
+                  </label>
+                </div>
               </div>
             )}
 
-            {layoutMode === 'grid' && (
-              <section className="pp-standard-grid" aria-label="规整独立节点栅格">
-                {filteredNodes.map((node) => (
-                  <NodeCard
-                    key={node.id}
-                    node={node}
-                    liteMode={liteMode}
-                    fuse={false}
-                    onSelect={(n) => setSelectedNodeId(n.id)}
-                  />
-                ))}
-              </section>
-            )}
-
-            {layoutMode === 'compact' && (
-              <CompactTable
-                nodes={filteredNodes}
-                liteMode={liteMode}
-                onSelect={(n) => setSelectedNodeId(n.id)}
-              />
-            )}
-
-            {layoutMode === 'stage' && (
-              <section className="pp-stage" ref={stageRef} aria-label="可拖拽液态融合工作台">
-                <div className="pp-stage-bar">
-                  <span className="pp-stage-hint">
-                    拖拽节点卡片靠近即可实时发生液态桥接融合，松手自动吸附 24px 栅格；点击卡片查看详情。
-                  </span>
-                  <div className="pp-stage-btns">
-                    <button type="button" className="pp-pill-btn" onClick={arrangeStageClean}>
-                      <GridFour size={13} aria-hidden="true" />
-                      <span>规整复位</span>
-                    </button>
-                    <button type="button" className="pp-pill-btn" onClick={fuseStageNeighbors}>
-                      <ArrowsInCardinal size={13} aria-hidden="true" />
-                      <span>聚拢桥接</span>
-                    </button>
-                    <button type="button" className="pp-pill-btn" onClick={scatterStage}>
-                      <ArrowsOutCardinal size={13} aria-hidden="true" />
-                      <span>微距散开</span>
-                    </button>
+            {/* Main Workspace */}
+            <div className="pp-workspace">
+              <div className="pp-nodes-area">
+                {!bootLoading && nodes.length === 0 ? (
+                  <div className="pp-empty-state">
+                    <p>当前暂无已添加的监控节点</p>
+                    {site.loggedIn && (
+                      <a href="/admin/" className="pp-pill-btn">
+                        前往管理后台添加节点
+                      </a>
+                    )}
                   </div>
-                </div>
+                ) : (
+                  <>
+                    {layoutMode === 'cluster' && (
+                      <div className="pp-clusters">
+                        {clusteredGroups.map((grp) => (
+                          <section
+                            key={grp.code}
+                            className="pp-cluster-section"
+                            aria-label={`${grp.label} 机群`}
+                          >
+                            <div className="pp-cluster-header">
+                              <h2 className="pp-cluster-title">{grp.label}</h2>
+                              <span className="pp-cluster-sub pp-mono">
+                                {grp.list.length}{' '}
+                                {grp.list.length > 1 ? 'nodes · 液态桥接' : 'node · 独立液滴'}
+                              </span>
+                            </div>
+                            <div className="pp-cluster-grid">
+                              {grp.list.map((node) => (
+                                <NodeCard
+                                  key={node.id}
+                                  node={node}
+                                  liteMode={liteMode}
+                                  fuse={grp.list.length > 1}
+                                  group={grp.code}
+                                  onSelect={(n) => navigateToNode(n.id)}
+                                />
+                              ))}
+                            </div>
+                          </section>
+                        ))}
+                      </div>
+                    )}
 
-                <div className="pp-stage-grid">
-                  {filteredNodes.map((node) => (
-                    <NodeCard
-                      key={node.id}
-                      node={node}
-                      liteMode={liteMode}
-                      fuse={true}
-                      draggable={!liteMode}
-                      bounds={stageRef}
-                      offset={stageOffsets[node.id] ?? { x: 0, y: 0 }}
-                      onDragEnd={handleStageDragEnd}
-                      onSelect={(n) => setSelectedNodeId(n.id)}
-                      showJoinStatus={!liteMode}
-                    />
-                  ))}
-                </div>
+                    {layoutMode === 'grid' && (
+                      <section className="pp-standard-grid" aria-label="规整独立节点栅格">
+                        {filteredNodes.map((node) => (
+                          <NodeCard
+                            key={node.id}
+                            node={node}
+                            liteMode={liteMode}
+                            fuse={false}
+                            onSelect={(n) => navigateToNode(n.id)}
+                          />
+                        ))}
+                      </section>
+                    )}
 
-                <div className="pp-stage-foot pp-mono">
-                  <span>{filteredNodes.length} surfaces</span>
-                  <span>blend {shaderParams.blend}px · 24px snap grid</span>
-                </div>
-              </section>
-            )}
-          </div>
-        </div>
+                    {layoutMode === 'compact' && (
+                      <CompactTable
+                        nodes={filteredNodes}
+                        liteMode={liteMode}
+                        onSelect={(n) => navigateToNode(n.id)}
+                      />
+                    )}
+
+                    {layoutMode === 'stage' && (
+                      <section
+                        className="pp-stage"
+                        ref={stageRef}
+                        aria-label="可拖拽液态融合工作台"
+                      >
+                        <div className="pp-stage-bar">
+                          <span className="pp-stage-hint">
+                            拖拽节点卡片靠近即可实时发生液态桥接融合，松手自动吸附 24px 栅格；点击卡片查看详情。
+                          </span>
+                          <div className="pp-stage-btns">
+                            <button
+                              type="button"
+                              className="pp-pill-btn"
+                              onClick={arrangeStageClean}
+                            >
+                              <GridFour size={13} aria-hidden="true" />
+                              <span>规整复位</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="pp-pill-btn"
+                              onClick={fuseStageNeighbors}
+                            >
+                              <ArrowsInCardinal size={13} aria-hidden="true" />
+                              <span>聚拢桥接</span>
+                            </button>
+                            <button type="button" className="pp-pill-btn" onClick={scatterStage}>
+                              <ArrowsOutCardinal size={13} aria-hidden="true" />
+                              <span>微距散开</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="pp-stage-grid">
+                          {filteredNodes.map((node) => (
+                            <NodeCard
+                              key={node.id}
+                              node={node}
+                              liteMode={liteMode}
+                              fuse={true}
+                              draggable={!liteMode}
+                              bounds={stageRef}
+                              offset={stageOffsets[node.id] ?? { x: 0, y: 0 }}
+                              onDragEnd={handleStageDragEnd}
+                              onSelect={(n) => navigateToNode(n.id)}
+                              showJoinStatus={!liteMode}
+                            />
+                          ))}
+                        </div>
+
+                        <div className="pp-stage-foot pp-mono">
+                          <span>{filteredNodes.length} surfaces</span>
+                          <span>blend {shaderParams.blend}px · 24px snap grid</span>
+                        </div>
+                      </section>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </>
+        )}
 
         <footer className="pp-footer">
           <span>
-            Powered by <strong>Monitor Probe</strong> &amp;{' '}
+            Powered by{' '}
+            <a
+              href="https://github.com/monitor-probe/monitor"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Monitor{site.version ? ` v${site.version}` : ''}
+            </a>{' '}
+            &amp;{' '}
             <a
               href="https://cruxgarden.github.io/plasma-ui/#playground"
               target="_blank"
@@ -496,7 +729,7 @@ export const App: React.FC = () => {
         node={selectedNode}
         retentionDays={site.retentionDays}
         isLiveDemo={site.isLiveDemo}
-        onClose={() => setSelectedNodeId(null)}
+        onClose={() => navigateToNode(null)}
       />
     </div>
   );

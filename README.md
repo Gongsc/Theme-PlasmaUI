@@ -14,7 +14,7 @@
 | :---: | :---: |
 | ![Neon 风格与设置面板](./docs/screenshots/neon-settings.jpg) | ![Entropy 极光融合风格](./docs/screenshots/entropy-aurora.jpg) |
 
-| 节点历史资源与三网 TCP Ping 详情抽屉 | 六大预设风格同节点视觉矩阵 |
+| 节点历史资源与多线 TCP Ping 详情抽屉 | 六大预设风格同节点视觉矩阵 |
 | :---: | :---: |
 | ![节点历史遥测详情弹窗](./docs/screenshots/node-detail.jpg) | ![六种预设风格对比](./docs/screenshots/six-presets-matrix.jpg) |
 
@@ -30,16 +30,26 @@
 ## 核心特性
 
 - **Surface-on-Plate 双层可读性光学结构**：外层 `<Plasma>` 承载液态融合与边缘折射，内层 `.pp-plate` 深色消光衬底确保等宽遥测读数达到 WCAG AAA 高对比度。
-- **双栏 18 方格「延迟 + 丢包」状态条**：支持按阈值分色显示最近 18 次采样，鼠标悬停零延迟（0ms）弹出具体延迟/丢包数值与采样时间。
-- **四种机群视图与统一设置收纳**：支持 `聚落`（同地域卡片自动液态桥接）、`栅格`、`紧凑`（容器查询自适应排序表）与 `画布`（24px 网格自由拖拽融合），全部分类集中收纳于右上角纯图标设置弹出层。
-- **原生同源 API 与 Gzip WebSocket 对接**：支持 `/api/me`、`/api/nodes`、`/api/nodes/{id}/metrics`、`/api/ws?gzip`（内置 `DecompressionStream('gzip')` 二进制帧解压）及 `/api/themes/plasma-probe/config`；脱离后端打开时自动切换为 8 节点实时演示流。
+- **双栏 18 方格「延迟 + 丢包」状态条**：按探测周期聚合多线路延迟与丢包率并按阈值分色，鼠标悬停零延迟（0ms）弹出各探测任务分线路延迟/丢包明细与采样时间。
+- **四种机群视图与统一设置收纳**：支持 `聚落`（同分组/同地域卡片自动液态桥接）、`栅格`、`紧凑`（容器查询自适应排序表）与 `画布`（24px 网格自由拖拽融合），管理员登录状态下支持直接在设置面板一键保存为全站默认外观。
+- **完整对齐极简探针官方主题规范**：
+  - 同源对接 `/api/me`、`/api/nodes`、`/api/nodes/{id}/metrics`、`/api/ws?gzip`（串行 `DecompressionStream('gzip')` 解码 + 10s 静默看门狗 + 5s HTTP 轮询自动降级 + 标签页切出暂停）与 `/api/themes/plasma-probe/config`（`GET` / `PUT`）。
+  - 精确处理「未接入」、「刚连上采集中」、「离线（`last_seen_ago`）」三态，兼容 `expires_in`、`month_used`、`traffic_base`（`1000` / `1024`）及 `history_days` 动态历史窗口，内置 `/favicon.svg` 与 `/apple-touch-icon.png` 供服务端自定义图标替换与 ETag 戳记。
 - **60fps Lite Glass 自动降级**：窄屏移动端（`< 768px`）或手动切换时自动卸载 WebGL2 着色器，改用同色系 CSS 液态拟态层实现满帧低功耗浏览。
+
+## 客户端路由说明
+
+极简探针未命中的前端路径（除 `/api/*` 与 `/admin/*` 外）均回退到主题 `index.html`，本主题支持以下客户端路由与参数：
+
+- `/`：监控状态页主看板。
+- `/node/{id}`：直接打开指定节点 ID 的历史资源与多线延迟详情抽屉（支持浏览器前进/后退与链接分享）。
+- `/?preset=lumen|studio|slate|aqua|neon|entropy`：临时指定打开时的光学预设风格。
 
 ## 安装与本地开发
 
 ### 极简探针安装
 
-1. **后台从 GitHub 在线安装（推荐）**：登录极简探针 `/admin` 管理后台，在「主题」页面填入仓库地址：
+1. **后台从 GitHub 在线安装（推荐）**：登录极简探针 `/admin/` 管理后台，在「主题」页面填入仓库地址：
    ```text
    https://github.com/Gongsc/Theme-PlasmaUI
    ```
@@ -51,7 +61,7 @@
 # 安装依赖
 pnpm install
 
-# 启动本地实时预览（自动启用 8 节点动态演示流，也可通过 ?preset=neon 直达指定风格）
+# 启动本地实时预览（自动启用多节点动态演示流，也可通过 ?preset=neon 直达指定风格）
 pnpm dev
 
 # 构建生产静态产物并打包 theme.tar.gz
