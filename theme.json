@@ -2,7 +2,7 @@
   "name": "PlasmaProbe · 液态光学六风格主题",
   "short": "plasma-probe",
   "description": "基于 @cruxgarden/plasma-ui 构建的极简探针主题，完整支持 Lumen / Studio / Slate / Aqua / Neon / Entropy 六种预设风格、同地域液态融合与 60fps 轻量降级。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Gongsc",
   "url": "https://github.com/Gongsc/Theme-PlasmaUI",
   "config": [
