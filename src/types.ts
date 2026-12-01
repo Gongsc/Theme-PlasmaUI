@@ -71,22 +71,25 @@ export interface ThemeCustomConfig {
   allow_visitor_switch: boolean;
   default_layout: LayoutMode;
   show_summary: boolean;
+  max_ping_tasks: number;
   enable_inspector: boolean;
   render_engine: RenderEngineMode;
 }
 
-export interface TelemetryCarrierSample {
-  name: string;
-  ms: number | null;
-  lossPct: number;
-}
-
-export interface TelemetryBlockPoint {
-  ts: number; // unix ms
-  pingMs: number | null; // null when all probes timed out or slot has no sample
+export interface ProbeBlockSample {
+  ts: number; // unix ms (0 when empty)
+  pingMs: number | null; // null when probe timed out or slot has no sample
   lossPct: number | null; // null when slot has no sample
   empty?: boolean;
-  carriers?: TelemetryCarrierSample[];
+}
+
+export interface NodeProbeTaskSummary {
+  id: string;
+  name: string;
+  color: string;
+  currentMs: number | null;
+  lossPct: number;
+  blocks: ProbeBlockSample[];
 }
 
 export type TrafficMode = 'both' | 'up' | 'down' | 'max';
@@ -139,7 +142,7 @@ export interface ProbeNode {
   pingMs: number | null; // current multi-probe average RTT ms (null = loading / unconfigured / timeout)
   pingHistory: number[]; // recent 18 points for KPI sparkline
   packetLoss: number | null; // 0 - 100 % across all configured probes
-  blockHistory: TelemetryBlockPoint[]; // recent 18 time-bucketed blocks
+  probeTasks: NodeProbeTaskSummary[]; // ordered per-probe 18-block latency & loss strips
 }
 
 export interface MetricSample {

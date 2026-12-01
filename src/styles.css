@@ -263,6 +263,52 @@ input {
   font-weight: 600;
 }
 
+.pp-seg-btn--compact {
+  padding: 5px 8px;
+  font-size: 0.76rem;
+}
+
+.pp-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--pp-track);
+  border: 1px solid var(--pp-faint);
+  border-radius: 999px;
+  padding: 2px 5px;
+}
+
+.pp-stepper-btn {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--pp-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.pp-stepper-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.pp-stepper-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.pp-stepper-val {
+  min-width: 38px;
+  text-align: center;
+  font-size: 0.73rem;
+  color: var(--pp-accent);
+}
+
 .pp-nav-actions {
   display: flex;
   align-items: center;
@@ -327,6 +373,30 @@ input {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+}
+
+.pp-kpi-row--spark {
+  align-items: center;
+  gap: 16px;
+}
+
+.pp-kpi-hero--shrink {
+  flex-shrink: 0;
+}
+
+.pp-sparkline-wrap {
+  flex: 1 1 auto;
+  min-width: 72px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+}
+
+.pp-sparkline {
+  display: block;
+  width: 100%;
+  height: 30px;
+  overflow: visible;
 }
 
 .pp-kpi-row--rates {
@@ -835,12 +905,18 @@ input {
  * Dual Latency & Packet Loss 18-Block Bar + 0ms Instant Tooltip
  * -------------------------------------------------------------------------- */
 
+.pp-latloss-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 11px;
+  border-top: 1px solid rgba(238, 244, 246, 0.08);
+}
+
 .pp-latloss-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  padding: 10px 0 11px;
-  border-top: 1px solid rgba(238, 244, 246, 0.08);
+  gap: 12px;
 }
 
 .pp-latloss-col {
@@ -849,36 +925,58 @@ input {
 
 .pp-latloss-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
+  min-width: 0;
 }
 
 .pp-latloss-label {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.77rem;
+  gap: 4px;
+  font-size: 0.73rem;
   color: rgba(238, 244, 246, 0.56);
+  min-width: 0;
+}
+
+.pp-latloss-label--probe {
+  color: rgba(238, 244, 246, 0.82);
+  flex: 1 1 auto;
+}
+
+.pp-probe-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.pp-probe-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .pp-latloss-readout {
   display: inline-flex;
   align-items: baseline;
-  gap: 2.5px;
+  gap: 2px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pp-latloss-readout strong {
-  font-size: 0.85rem;
+  font-size: 0.79rem;
   font-weight: 600;
-  color: rgba(238, 244, 246, 0.88);
+  color: rgba(238, 244, 246, 0.9);
 }
 
 .pp-latloss-readout small {
-  font-size: 0.72rem;
-  color: rgba(238, 244, 246, 0.52);
+  font-size: 0.68rem;
+  color: rgba(238, 244, 246, 0.5);
 }
 
 .pp-cell-strip {
@@ -889,8 +987,8 @@ input {
 
 .pp-cell {
   display: block;
-  height: 13px;
-  border-radius: 2.5px;
+  height: 11px;
+  border-radius: 2px;
   cursor: crosshair;
   outline: none;
   transition: transform 0.08s ease, filter 0.08s ease, box-shadow 0.08s ease;
@@ -961,6 +1059,25 @@ input {
   border-bottom: 0;
   border-left: 1px solid rgba(238, 244, 246, 0.22);
   border-top: 1px solid rgba(238, 244, 246, 0.22);
+}
+
+.pp-cell-tooltip-probe {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #eef4f6;
+  margin-bottom: 3px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(238, 244, 246, 0.12);
+}
+
+.pp-cell-tooltip-probe i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .pp-cell-tooltip-row {

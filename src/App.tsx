@@ -36,6 +36,7 @@ import { NodeDetailDialog } from './components/NodeDetailDialog';
 const STORAGE_PRESET_KEY = 'plasmaprobe:preset';
 const STORAGE_LAYOUT_KEY = 'plasmaprobe:layout';
 const STORAGE_SUMMARY_KEY = 'plasmaprobe:show-summary';
+const STORAGE_MAX_PING_KEY = 'plasmaprobe:max-ping-tasks';
 const STORAGE_OFFSETS_KEY = 'plasmaprobe:stage-offsets';
 
 function readInitialPreset(fallback: PresetKey): PresetKey {
@@ -119,6 +120,20 @@ export const App: React.FC = () => {
       // Ignore
     }
     return true;
+  });
+  const [maxPingTasks, setMaxPingTasks] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_MAX_PING_KEY);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 20) {
+          return Math.trunc(parsed);
+        }
+      }
+    } catch {
+      // Ignore
+    }
+    return DEFAULT_THEME_CONFIG.max_ping_tasks;
   });
   const [renderEngine, setRenderEngine] = useState<RenderEngineMode>('auto');
   const [isNarrowScreen, setIsNarrowScreen] = useState<boolean>(() =>
@@ -210,6 +225,9 @@ export const App: React.FC = () => {
       if (localStorage.getItem(STORAGE_SUMMARY_KEY) === null) {
         setShowSummary(res.config.show_summary);
       }
+      if (localStorage.getItem(STORAGE_MAX_PING_KEY) === null) {
+        setMaxPingTasks(res.config.max_ping_tasks);
+      }
 
       setBootLoading(false);
 
@@ -242,7 +260,7 @@ export const App: React.FC = () => {
   const applyPingPatch = useCallback(
     (
       nodeId: string,
-      patch: Pick<ProbeNode, 'pingState' | 'pingMs' | 'packetLoss' | 'pingHistory' | 'blockHistory'>
+      patch: Pick<ProbeNode, 'pingState' | 'pingMs' | 'packetLoss' | 'pingHistory' | 'probeTasks'>
     ) => {
       setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)));
     },
@@ -337,6 +355,16 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleMaxPingTasksChange = useCallback((count: number) => {
+    const clamped = Math.min(20, Math.max(0, Math.trunc(count)));
+    setMaxPingTasks(clamped);
+    try {
+      localStorage.setItem(STORAGE_MAX_PING_KEY, String(clamped));
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   const handleEngineChange = useCallback((next: RenderEngineMode) => {
     setRenderEngine(next);
   }, []);
@@ -346,10 +374,11 @@ export const App: React.FC = () => {
       default_preset: presetKey,
       default_layout: layoutMode,
       show_summary: showSummary,
+      max_ping_tasks: maxPingTasks,
       render_engine: renderEngine,
     });
     setThemeCfg(saved);
-  }, [presetKey, layoutMode, showSummary, renderEngine]);
+  }, [presetKey, layoutMode, showSummary, maxPingTasks, renderEngine]);
 
   const liteMode = useMemo(() => {
     if (renderEngine === 'lite') return true;
@@ -471,6 +500,8 @@ export const App: React.FC = () => {
         onLayoutChange={handleLayoutChange}
         showSummary={showSummary}
         onShowSummaryChange={handleShowSummaryChange}
+        maxPingTasks={maxPingTasks}
+        onMaxPingTasksChange={handleMaxPingTasksChange}
         liteMode={liteMode}
         renderEngine={renderEngine}
         onEngineChange={handleEngineChange}
@@ -605,6 +636,7 @@ export const App: React.FC = () => {
                                   liteMode={liteMode}
                                   fuse={grp.list.length > 1}
                                   loggedIn={site.loggedIn}
+                                  maxPingTasks={maxPingTasks}
                                   group={grp.code}
                                   onSelect={(n) => navigateToNode(n.id)}
                                 />
@@ -624,6 +656,7 @@ export const App: React.FC = () => {
                             liteMode={liteMode}
                             fuse={false}
                             loggedIn={site.loggedIn}
+                            maxPingTasks={maxPingTasks}
                             onSelect={(n) => navigateToNode(n.id)}
                           />
                         ))}
@@ -681,6 +714,7 @@ export const App: React.FC = () => {
                               liteMode={liteMode}
                               fuse={true}
                               loggedIn={site.loggedIn}
+                              maxPingTasks={maxPingTasks}
                               draggable={!liteMode}
                               bounds={stageRef}
                               offset={stageOffsets[node.id] ?? { x: 0, y: 0 }}

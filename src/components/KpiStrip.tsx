@@ -32,11 +32,20 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ nodes, liteMode }) => {
     const medianPing =
       sortedPings.length > 0 ? sortedPings[Math.floor(sortedPings.length / 2)] : null;
 
-    const sparkLen = 18;
+    const maxSparkLen = Math.max(
+      18,
+      ...pingReadyNodes.map((n) => n.pingHistory.length)
+    );
+    const sparkLen = Math.min(36, maxSparkLen);
     const fleetSpark = Array.from({ length: sparkLen }, (_, i) => {
       if (pingReadyNodes.length === 0) return 0;
       const vals = pingReadyNodes
-        .map((n) => n.pingHistory[i] ?? (n.pingMs as number))
+        .map((n) => {
+          const hist = n.pingHistory;
+          if (hist.length === 0) return n.pingMs as number;
+          const idx = Math.max(0, hist.length - sparkLen + i);
+          return hist[Math.min(hist.length - 1, idx)] ?? (n.pingMs as number);
+        })
         .filter((v) => v > 0);
       if (vals.length === 0) return medianPing ?? 0;
       vals.sort((a, b) => a - b);
@@ -100,15 +109,15 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ nodes, liteMode }) => {
 
       <PlasmaSurface liteMode={liteMode} fuse={true} lean={4} radius={24} className="pp-kpi-card">
         <div className="pp-kpi-label">Median RTT · 中位延迟</div>
-        <div className="pp-kpi-row">
-          <div className="pp-kpi-hero">
+        <div className="pp-kpi-row pp-kpi-row--spark">
+          <div className="pp-kpi-hero pp-kpi-hero--shrink">
             <span className="pp-serif-num">
               {summary.medianPing !== null ? summary.medianPing : '—'}
             </span>
             {summary.medianPing !== null && <span className="pp-kpi-denom"> ms</span>}
           </div>
           {summary.medianPing !== null && (
-            <Sparkline points={summary.fleetSpark} width={76} height={24} />
+            <Sparkline points={summary.fleetSpark} height={30} />
           )}
         </div>
       </PlasmaSurface>

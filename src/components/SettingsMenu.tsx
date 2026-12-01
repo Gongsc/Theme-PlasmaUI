@@ -8,6 +8,8 @@ import {
   FloppyDisk,
   GearSix,
   Lightning,
+  Minus,
+  Plus,
   Rows,
   Sliders,
   SquaresFour,
@@ -30,6 +32,8 @@ interface SettingsMenuProps {
   onLayoutChange: (mode: LayoutMode) => void;
   showSummary: boolean;
   onShowSummaryChange: (show: boolean) => void;
+  maxPingTasks: number;
+  onMaxPingTasksChange: (count: number) => void;
   liteMode: boolean;
   renderEngine: RenderEngineMode;
   onEngineChange: (engine: RenderEngineMode) => void;
@@ -55,6 +59,15 @@ const ENGINE_OPTIONS: Array<{ value: RenderEngineMode; label: string }> = [
   { value: 'lite', label: '60fps Lite' },
 ];
 
+const PING_COUNT_PRESETS: Array<{ value: number; label: string }> = [
+  { value: 0, label: '隐藏' },
+  { value: 1, label: '1' },
+  { value: 2, label: '2' },
+  { value: 3, label: '3' },
+  { value: 4, label: '4' },
+  { value: 20, label: '全部' },
+];
+
 const MOODS: Array<{ value: MoodName; label: string }> = [
   { value: 'tidal', label: 'Tidal' },
   { value: 'aurora', label: 'Aurora' },
@@ -78,6 +91,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   onLayoutChange,
   showSummary,
   onShowSummaryChange,
+  maxPingTasks,
+  onMaxPingTasksChange,
   liteMode,
   renderEngine,
   onEngineChange,
@@ -322,6 +337,51 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
               onChange={(e) => onShowSummaryChange(e.target.checked)}
             />
           </label>
+        </section>
+
+        <section className="pp-settings-sec" aria-label="探测线路显示数量">
+          <div className="pp-settings-sec-head">
+            <span className="pp-settings-sec-title">探测线路显示条数</span>
+            <div className="pp-stepper pp-mono">
+              <button
+                type="button"
+                className="pp-stepper-btn"
+                disabled={maxPingTasks <= 0}
+                aria-label="减少显示线路数"
+                onClick={() => onMaxPingTasksChange(Math.max(0, maxPingTasks - 1))}
+              >
+                <Minus size={11} weight="bold" aria-hidden="true" />
+              </button>
+              <span className="pp-stepper-val">
+                {maxPingTasks <= 0 ? '隐藏' : maxPingTasks >= 20 ? '全部' : `${maxPingTasks} 条`}
+              </span>
+              <button
+                type="button"
+                className="pp-stepper-btn"
+                disabled={maxPingTasks >= 20}
+                aria-label="增加显示线路数"
+                onClick={() => onMaxPingTasksChange(Math.min(20, maxPingTasks + 1))}
+              >
+                <Plus size={11} weight="bold" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="pp-seg pp-seg--full" role="group" aria-label="快速选择显示线路数">
+            {PING_COUNT_PRESETS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className="pp-seg-btn pp-seg-btn--compact"
+                aria-pressed={
+                  opt.value === 20 ? maxPingTasks >= 20 : maxPingTasks === opt.value
+                }
+                onClick={() => onMaxPingTasksChange(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </section>
 
         <section className="pp-settings-sec" aria-label="光学渲染引擎">

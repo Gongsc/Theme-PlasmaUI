@@ -18,6 +18,7 @@ interface NodeCardProps {
   liteMode: boolean;
   fuse: boolean;
   loggedIn?: boolean;
+  maxPingTasks?: number;
   draggable?: boolean;
   bounds?: React.RefObject<HTMLElement | null>;
   group?: string;
@@ -32,6 +33,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
   liteMode,
   fuse,
   loggedIn = false,
+  maxPingTasks = 3,
   draggable = false,
   bounds,
   group,
@@ -264,9 +266,8 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         online={node.online}
         deployed={node.deployed}
         pingState={node.pingState}
-        pingMs={node.pingMs}
-        packetLoss={node.packetLoss}
-        blocks={node.blockHistory}
+        probeTasks={node.probeTasks}
+        maxTasks={maxPingTasks}
       />
 
       <footer className="pp-node-foot">

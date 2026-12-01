@@ -20,6 +20,8 @@ interface NavbarProps {
   onLayoutChange: (mode: LayoutMode) => void;
   showSummary: boolean;
   onShowSummaryChange: (show: boolean) => void;
+  maxPingTasks: number;
+  onMaxPingTasksChange: (count: number) => void;
   liteMode: boolean;
   renderEngine: RenderEngineMode;
   onEngineChange: (engine: RenderEngineMode) => void;
@@ -43,6 +45,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onLayoutChange,
   showSummary,
   onShowSummaryChange,
+  maxPingTasks,
+  onMaxPingTasksChange,
   liteMode,
   renderEngine,
   onEngineChange,
@@ -112,6 +116,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             onLayoutChange={onLayoutChange}
             showSummary={showSummary}
             onShowSummaryChange={onShowSummaryChange}
+            maxPingTasks={maxPingTasks}
+            onMaxPingTasksChange={onMaxPingTasksChange}
             liteMode={liteMode}
             renderEngine={renderEngine}
             onEngineChange={onEngineChange}

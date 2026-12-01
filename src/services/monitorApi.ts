@@ -3,13 +3,13 @@ import type {
   LayoutMode,
   MetricSample,
   NodeMetricsDetail,
+  NodeProbeTaskSummary,
   PingCarrierSeries,
   PresetKey,
+  ProbeBlockSample,
   ProbeNode,
   RenderEngineMode,
   SiteInfo,
-  TelemetryBlockPoint,
-  TelemetryCarrierSample,
   ThemeCustomConfig,
   TrafficMode,
   WsConnectionState,
@@ -35,6 +35,7 @@ export const DEFAULT_THEME_CONFIG: ThemeCustomConfig = {
   allow_visitor_switch: true,
   default_layout: 'cluster',
   show_summary: true,
+  max_ping_tasks: 3,
   enable_inspector: true,
   render_engine: 'auto',
 };
@@ -77,12 +78,18 @@ export function resolveThemeConfig(saved?: Record<string, unknown> | null): Them
   const layout = String(merged.default_layout) as LayoutMode;
   const engine = String(merged.render_engine) as RenderEngineMode;
 
+  const rawMaxTasks =
+    typeof merged.max_ping_tasks === 'number' && Number.isFinite(merged.max_ping_tasks)
+      ? Math.min(20, Math.max(0, Math.trunc(merged.max_ping_tasks)))
+      : 3;
+
   return {
     default_preset: PRESET_ORDER.includes(preset) ? preset : 'lumen',
     allow_visitor_switch:
       typeof merged.allow_visitor_switch === 'boolean' ? merged.allow_visitor_switch : true,
     default_layout: ['cluster', 'grid', 'compact', 'stage'].includes(layout) ? layout : 'cluster',
     show_summary: typeof merged.show_summary === 'boolean' ? merged.show_summary : true,
+    max_ping_tasks: rawMaxTasks,
     enable_inspector:
       typeof merged.enable_inspector === 'boolean' ? merged.enable_inspector : true,
     render_engine: ['auto', 'webgl', 'lite'].includes(engine) ? engine : 'auto',
@@ -399,7 +406,7 @@ export function normalizeApiNode(raw: Record<string, unknown>, prev?: ProbeNode)
     pingMs: prev?.pingMs ?? null,
     pingHistory: prev?.pingHistory ?? [],
     packetLoss: prev?.packetLoss ?? null,
-    blockHistory: prev?.blockHistory ?? [],
+    probeTasks: prev?.probeTasks ?? [],
   };
 }
 
@@ -774,6 +781,8 @@ export function subscribeLiveSnapshots(
 }
 
 const BLOCK_COUNT = 18;
+const SPARK_POINT_COUNT = 32;
+export const PROBE_PALETTE = ['#67e8f9', '#fbbf24', '#c084fc', '#34d399', '#f472b6', '#60a5fa'];
 
 async function fetchMetricsJsonWithRetry(url: string, maxRetries = 2): Promise<Response> {
   let lastRes: Response | null = null;
@@ -792,31 +801,17 @@ async function fetchMetricsJsonWithRetry(url: string, maxRetries = 2): Promise<R
   return lastRes!;
 }
 
-function medianStepMs(timestamps: number[]): number {
-  if (timestamps.length < 2) return 60000;
-  const sorted = [...timestamps].sort((a, b) => a - b);
-  const diffs: number[] = [];
-  for (let i = 1; i < sorted.length; i++) {
-    const d = sorted[i] - sorted[i - 1];
-    if (d >= 5000 && d <= 900000) {
-      diffs.push(d);
-    }
-  }
-  if (diffs.length === 0) return 60000;
-  diffs.sort((a, b) => a - b);
-  return diffs[Math.floor(diffs.length / 2)];
-}
-
 /**
- * Hydrates 18-block latency & packet-loss summaries for deployed nodes on a real Monitor Hub.
- * Respects `HISTORY_SLOTS = 4` by limiting concurrency to 2 and retrying 503 responses.
+ * Hydrates per-probe 18-block latency & packet-loss strips for deployed nodes on a real Monitor Hub.
+ * Preserves the exact probe sequence configured by the site admin (`[...new Set(ping.map(p => p.task_id))]`)
+ * and respects `HISTORY_SLOTS = 4` by limiting concurrency to 2 and retrying 503 responses.
  */
 export async function hydrateNodesPingSummary(
   targets: Array<{ id: string; retentionDays: number }>,
   signal: { cancelled: boolean },
   onNodePing: (
     nodeId: string,
-    patch: Pick<ProbeNode, 'pingState' | 'pingMs' | 'packetLoss' | 'pingHistory' | 'blockHistory'>
+    patch: Pick<ProbeNode, 'pingState' | 'pingMs' | 'packetLoss' | 'pingHistory' | 'probeTasks'>
   ) => void
 ): Promise<void> {
   const concurrency = 2;
@@ -849,21 +844,23 @@ export async function hydrateNodesPingSummary(
               ? (data.loss as Record<string, number>)
               : {};
 
-          const taskIdSet = new Set<string>(Object.keys(probeNames));
-          for (const row of rawPing) {
-            if (row.task_id != null) {
-              taskIdSet.add(String(row.task_id));
-            }
-          }
-          const taskIds = Array.from(taskIdSet);
+          // Preserve admin panel probe ordering (`ping` rows arrive grouped in panel sequence)
+          const orderedIds = Array.from(
+            new Set([
+              ...rawPing
+                .filter((r) => r.task_id != null)
+                .map((r) => String(r.task_id)),
+              ...Object.keys(probeNames),
+            ])
+          );
 
-          if (rawPing.length === 0 && taskIds.length === 0) {
+          if (rawPing.length === 0 && orderedIds.length === 0) {
             onNodePing(nodeId, {
               pingState: 'unconfigured',
               pingMs: null,
               packetLoss: null,
               pingHistory: [],
-              blockHistory: [],
+              probeTasks: [],
             });
             return;
           }
@@ -892,116 +889,87 @@ export async function hydrateNodesPingSummary(
             };
           });
 
-          rows.sort((a, b) => a.tsMs - b.tsMs);
+          const probeTasks: NodeProbeTaskSummary[] = orderedIds.map((tid, idx) => {
+            const taskRows = rows
+              .filter((r) => r.taskId === tid)
+              .sort((a, b) => a.tsMs - b.tsMs);
+            const recent = taskRows.slice(-BLOCK_COUNT);
+            const padCount = Math.max(0, BLOCK_COUNT - recent.length);
 
-          // True window packet loss across ALL active probes (probes with 0% loss are omitted from `data.loss`)
+            const blocks: ProbeBlockSample[] = [
+              ...Array.from({ length: padCount }, () => ({
+                ts: 0,
+                pingMs: null,
+                lossPct: null,
+                empty: true,
+              })),
+              ...recent.map((r) => ({
+                ts: r.tsMs,
+                pingMs: r.ms,
+                lossPct: Number(r.lossPct.toFixed(1)),
+                empty: false,
+              })),
+            ];
+
+            const latest = recent.length > 0 ? recent[recent.length - 1] : null;
+            const taskLoss = Number(Math.max(0, asFinite(lossMap[tid], 0)).toFixed(1));
+
+            return {
+              id: tid,
+              name: probeNames[tid] ?? `探测 #${tid}`,
+              color: PROBE_PALETTE[idx % PROBE_PALETTE.length],
+              currentMs: latest ? latest.ms : null,
+              lossPct: taskLoss,
+              blocks,
+            };
+          });
+
           const avgWindowLoss =
-            taskIds.length > 0
+            probeTasks.length > 0
               ? Number(
                   (
-                    taskIds.reduce((sum, tid) => sum + Math.max(0, asFinite(lossMap[tid], 0)), 0) /
-                    taskIds.length
+                    probeTasks.reduce((sum, t) => sum + t.lossPct, 0) / probeTasks.length
                   ).toFixed(1)
                 )
               : 0;
 
-          if (rows.length === 0) {
-            onNodePing(nodeId, {
-              pingState: 'unconfigured',
-              pingMs: null,
-              packetLoss: avgWindowLoss,
-              pingHistory: [],
-              blockHistory: [],
-            });
-            return;
-          }
-
-          // Estimate probe cycle interval from the primary task so all carriers in one cycle land in the same block
-          const primaryTid = taskIds[0] ?? rows[0].taskId;
-          const primaryTs = rows.filter((r) => r.taskId === primaryTid).map((r) => r.tsMs);
-          const stepMs = Math.min(360000, Math.max(15000, medianStepMs(primaryTs)));
-          const maxTs = rows[rows.length - 1].tsMs;
-          const windowStart = maxTs - BLOCK_COUNT * stepMs;
-
-          const buckets: Array<Map<string, ParsedRow>> = Array.from(
-            { length: BLOCK_COUNT },
-            () => new Map<string, ParsedRow>()
-          );
-
-          for (const r of rows) {
-            if (r.tsMs <= windowStart) continue;
-            const rawIdx = Math.floor((r.tsMs - windowStart - 1) / stepMs);
-            const idx = Math.min(BLOCK_COUNT - 1, Math.max(0, rawIdx));
-            buckets[idx].set(r.taskId, r);
-          }
-
-          const blocks: TelemetryBlockPoint[] = buckets.map((slotMap, idx) => {
-            const slotTs = Math.round(windowStart + (idx + 1) * stepMs);
-            if (slotMap.size === 0) {
-              return {
-                ts: slotTs,
-                pingMs: null,
-                lossPct: null,
-                empty: true,
-              };
-            }
-
-            const carriers: TelemetryCarrierSample[] = taskIds
-              .map((tid) => {
-                const sample = slotMap.get(tid);
-                if (!sample) return null;
-                return {
-                  name: probeNames[tid] ?? `探测 #${tid}`,
-                  ms: sample.ms,
-                  lossPct: Number(sample.lossPct.toFixed(1)),
-                };
-              })
-              .filter((c): c is TelemetryCarrierSample => c !== null);
-
-            const validMs = carriers.map((c) => c.ms).filter((v): v is number => v !== null);
-            const avgPing =
-              validMs.length > 0
-                ? Math.round(validMs.reduce((s, v) => s + v, 0) / validMs.length)
-                : null;
-            const avgLoss =
-              carriers.length > 0
-                ? Number(
-                    (carriers.reduce((s, c) => s + c.lossPct, 0) / carriers.length).toFixed(1)
-                  )
-                : null;
-
-            return {
-              ts: Array.from(slotMap.values()).reduce((m, s) => Math.max(m, s.tsMs), slotTs),
-              pingMs: avgPing,
-              lossPct: avgLoss,
-              empty: false,
-              carriers,
-            };
-          });
-
-          // Headline current RTT: average latest sample of each configured task
-          const latestByTask = new Map<string, ParsedRow>();
-          for (const r of rows) {
-            latestByTask.set(r.taskId, r);
-          }
-          const latestValidMs = Array.from(latestByTask.values())
-            .map((r) => r.ms)
+          const validCurrentMs = probeTasks
+            .map((t) => t.currentMs)
             .filter((v): v is number => v !== null);
           const currentPing =
-            latestValidMs.length > 0
-              ? Math.round(latestValidMs.reduce((s, v) => s + v, 0) / latestValidMs.length)
+            validCurrentMs.length > 0
+              ? Math.round(
+                  validCurrentMs.reduce((s, v) => s + v, 0) / validCurrentMs.length
+                )
               : null;
 
-          const sparkHistory = blocks
-            .filter((b) => b.pingMs !== null)
-            .map((b) => b.pingMs as number);
+          // Build 32-point smooth sparkline series from recent primary probe history
+          const primaryTaskRows = orderedIds.length > 0
+            ? rows.filter((r) => r.taskId === orderedIds[0] && r.ms !== null).slice(-SPARK_POINT_COUNT)
+            : [];
+          const sparkHistory: number[] =
+            primaryTaskRows.length >= 2
+              ? primaryTaskRows.map((r) => r.ms as number)
+              : [];
+          if (sparkHistory.length === 0) {
+            for (let b = 0; b < BLOCK_COUNT; b++) {
+              const vals = probeTasks
+                .map((t) => t.blocks[b]?.pingMs ?? null)
+                .filter((v): v is number => v !== null);
+              if (vals.length > 0) {
+                sparkHistory.push(
+                  Math.round(vals.reduce((s, v) => s + v, 0) / vals.length)
+                );
+              }
+            }
+          }
 
           onNodePing(nodeId, {
-            pingState: 'ready',
+            pingState: probeTasks.length > 0 ? 'ready' : 'unconfigured',
             pingMs: currentPing,
             packetLoss: avgWindowLoss,
             pingHistory: sparkHistory,
-            blockHistory: blocks,
+            probeTasks,
           });
         } catch {
           // Transient network error — keep existing state and retry next cycle
@@ -1057,7 +1025,6 @@ export async function fetchNodeHistory(
       };
     });
 
-    const palette = ['#67e8f9', '#fbbf24', '#c084fc', '#34d399', '#f472b6', '#60a5fa'];
     const lossMap =
       data.loss && typeof data.loss === 'object' && !Array.isArray(data.loss)
         ? (data.loss as Record<string, number>)
@@ -1071,7 +1038,7 @@ export async function fetchNodeHistory(
     if (Array.isArray(data.ping) && data.ping.length > 0) {
       const rawPing = data.ping as Array<Record<string, unknown>>;
       const taskIds = Array.from(
-        new Set([...Object.keys(probeNames), ...rawPing.map((p) => String(p.task_id ?? '0'))])
+        new Set([...rawPing.map((p) => String(p.task_id ?? '0')), ...Object.keys(probeNames)])
       );
 
       probes = taskIds
@@ -1095,7 +1062,7 @@ export async function fetchNodeHistory(
           return {
             id: tid,
             name: probeNames[tid] ?? `探测 #${tid}`,
-            color: palette[idx % palette.length],
+            color: PROBE_PALETTE[idx % PROBE_PALETTE.length],
             lossPct: Number(Math.max(0, asFinite(lossMap[tid], 0)).toFixed(2)),
             currentMs: latest,
             points: pts,
@@ -1127,38 +1094,63 @@ const GB_DEC = 1000 ** 3;
 const TB_DEC = 1000 ** 4;
 
 function makeSpark(base: number, jitter: number): number[] {
-  return Array.from({ length: BLOCK_COUNT }, (_, i) =>
-    Math.max(4, Math.round(base + Math.sin(i * 0.7) * jitter + (Math.random() - 0.5) * jitter))
+  return Array.from({ length: SPARK_POINT_COUNT }, (_, i) =>
+    Math.max(4, Math.round(base + Math.sin(i * 0.55) * jitter + (Math.random() - 0.5) * jitter))
   );
 }
 
-function makeBlocks(
+const DEMO_CARRIERS = [
+  { id: 'ct', name: '电信 CT · TCP', offset: -3, lossMul: 1 },
+  { id: 'cu', name: '联通 CU · TCP', offset: 1, lossMul: 0.4 },
+  { id: 'cm', name: '移动 CM · TCP', offset: 5, lossMul: 0.8 },
+  { id: 'bgp', name: 'BGP 国际 · ICMP', offset: 9, lossMul: 0.2 },
+] as const;
+
+function makeDemoProbeTasks(
   now: number,
   basePing: number,
   jitter: number,
   avgLoss: number
-): TelemetryBlockPoint[] {
-  return Array.from({ length: BLOCK_COUNT }, (_, i) => {
-    const ct = Math.max(
-      4,
-      Math.round(basePing + Math.sin(i * 0.65) * jitter + (Math.random() - 0.48) * jitter)
+): NodeProbeTaskSummary[] {
+  return DEMO_CARRIERS.map((carrier, cIdx) => {
+    const blocks: ProbeBlockSample[] = Array.from({ length: BLOCK_COUNT }, (_, i) => {
+      const pingMs = Math.max(
+        4,
+        Math.round(
+          basePing +
+            carrier.offset +
+            Math.sin(i * 0.65 + cIdx) * jitter +
+            (Math.random() - 0.48) * jitter
+        )
+      );
+      let lossPct = 0;
+      if (
+        avgLoss > 0 &&
+        carrier.lossMul > 0 &&
+        ((i + cIdx) % 6 === 4 || Math.random() < avgLoss * 0.35 * carrier.lossMul)
+      ) {
+        lossPct = Number((avgLoss * carrier.lossMul * (0.8 + Math.random() * 1.8)).toFixed(1));
+      }
+      return {
+        ts: now - (BLOCK_COUNT - 1 - i) * 60000,
+        pingMs,
+        lossPct,
+        empty: false,
+      };
+    });
+
+    const latest = blocks[blocks.length - 1];
+    const taskLoss = Number(
+      (blocks.reduce((sum, b) => sum + (b.lossPct ?? 0), 0) / blocks.length).toFixed(1)
     );
-    const cu = Math.max(5, ct + 4 + Math.round((Math.random() - 0.5) * 4));
-    const cm = Math.max(6, ct + 8 + Math.round((Math.random() - 0.5) * 5));
-    let lossPct = 0;
-    if (avgLoss > 0 && (i % 6 === 4 || Math.random() < avgLoss * 0.35)) {
-      lossPct = Number((avgLoss * (0.8 + Math.random() * 1.8)).toFixed(1));
-    }
-    const pingMs = Math.round((ct + cu + cm) / 3);
+
     return {
-      ts: now - (BLOCK_COUNT - 1 - i) * 60000,
-      pingMs,
-      lossPct,
-      carriers: [
-        { name: '电信 CT · TCP', ms: ct, lossPct },
-        { name: '联通 CU · TCP', ms: cu, lossPct: 0 },
-        { name: '移动 CM · TCP', ms: cm, lossPct: lossPct > 0 ? Number((lossPct * 0.5).toFixed(1)) : 0 },
-      ],
+      id: carrier.id,
+      name: carrier.name,
+      color: PROBE_PALETTE[cIdx % PROBE_PALETTE.length],
+      currentMs: latest?.pingMs ?? basePing + carrier.offset,
+      lossPct: taskLoss,
+      blocks,
     };
   });
 }
@@ -1214,7 +1206,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 25,
       pingHistory: makeSpark(25, 3),
       packetLoss: 0,
-      blockHistory: makeBlocks(now, 21, 3, 0),
+      probeTasks: makeDemoProbeTasks(now, 21, 3, 0),
     },
     {
       id: '2',
@@ -1263,7 +1255,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 23,
       pingHistory: makeSpark(23, 2.5),
       packetLoss: 0,
-      blockHistory: makeBlocks(now, 19, 2.5, 0),
+      probeTasks: makeDemoProbeTasks(now, 19, 2.5, 0),
     },
     {
       id: '3',
@@ -1313,7 +1305,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 42,
       pingHistory: makeSpark(42, 4),
       packetLoss: 0,
-      blockHistory: makeBlocks(now, 38, 4, 0),
+      probeTasks: makeDemoProbeTasks(now, 38, 4, 0),
     },
     {
       id: '4',
@@ -1362,7 +1354,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 56,
       pingHistory: makeSpark(56, 5),
       packetLoss: 0,
-      blockHistory: makeBlocks(now, 52, 5, 0),
+      probeTasks: makeDemoProbeTasks(now, 52, 5, 0),
     },
     {
       id: '5',
@@ -1411,7 +1403,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 142,
       pingHistory: makeSpark(142, 7),
       packetLoss: 0,
-      blockHistory: makeBlocks(now, 138, 7, 0),
+      probeTasks: makeDemoProbeTasks(now, 138, 7, 0),
     },
     {
       id: '6',
@@ -1460,7 +1452,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 146,
       pingHistory: makeSpark(146, 6),
       packetLoss: 0,
-      blockHistory: makeBlocks(now, 142, 6, 0),
+      probeTasks: makeDemoProbeTasks(now, 142, 6, 0),
     },
     {
       id: '7',
@@ -1509,7 +1501,7 @@ export function createDemoFleet(): ProbeNode[] {
       pingMs: 182,
       pingHistory: makeSpark(182, 12),
       packetLoss: 0.8,
-      blockHistory: makeBlocks(now, 178, 12, 0.8),
+      probeTasks: makeDemoProbeTasks(now, 178, 12, 0.8),
     },
   ];
 }
@@ -1544,32 +1536,43 @@ function stepDemoFleet(prev: ProbeNode[]): ProbeNode[] {
               ? 142
               : 182;
     const jitter = isHot ? 18 : 8;
-    const ct = Math.max(8, Math.round(basePing - 4 + (Math.random() - 0.46) * jitter));
-    const cu = ct + 4 + Math.round((Math.random() - 0.5) * 4);
-    const cm = ct + 8 + Math.round((Math.random() - 0.5) * 5);
-    const nextPing = Math.round((ct + cu + cm) / 3);
-    const sampleLoss =
-      isHot && Math.random() < 0.28 ? Number((Math.random() * 3.2 + 0.4).toFixed(1)) : 0;
+    const nextProbeTasks: NodeProbeTaskSummary[] = node.probeTasks.map((task, idx) => {
+      const carrierMeta = DEMO_CARRIERS[idx] ?? { offset: idx * 3, lossMul: 0.5 };
+      const sampleMs = Math.max(
+        6,
+        Math.round(basePing + carrierMeta.offset + (Math.random() - 0.46) * jitter)
+      );
+      const sampleLoss =
+        isHot && Math.random() < 0.28 * carrierMeta.lossMul
+          ? Number((Math.random() * 3.2 + 0.4).toFixed(1))
+          : 0;
+      const nextBlocks: ProbeBlockSample[] = [
+        ...task.blocks.slice(-(BLOCK_COUNT - 1)),
+        { ts: nowTs, pingMs: sampleMs, lossPct: sampleLoss, empty: false },
+      ];
+      const taskLoss = Number(
+        (nextBlocks.reduce((acc, b) => acc + (b.lossPct ?? 0), 0) / nextBlocks.length).toFixed(1)
+      );
+      return {
+        ...task,
+        currentMs: sampleMs,
+        lossPct: taskLoss,
+        blocks: nextBlocks,
+      };
+    });
 
-    const nextBlockHistory: TelemetryBlockPoint[] = [
-      ...node.blockHistory.slice(-(BLOCK_COUNT - 1)),
-      {
-        ts: nowTs,
-        pingMs: nextPing,
-        lossPct: sampleLoss,
-        carriers: [
-          { name: '电信 CT · TCP', ms: ct, lossPct: sampleLoss },
-          { name: '联通 CU · TCP', ms: cu, lossPct: 0 },
-          { name: '移动 CM · TCP', ms: cm, lossPct: 0 },
-        ],
-      },
-    ];
-    const validBlocks = nextBlockHistory.filter((b) => b.lossPct !== null);
+    const nextPing =
+      nextProbeTasks.length > 0
+        ? Math.round(
+            nextProbeTasks.reduce((s, t) => s + (t.currentMs ?? basePing), 0) /
+              nextProbeTasks.length
+          )
+        : basePing;
     const avgLoss =
-      validBlocks.length > 0
+      nextProbeTasks.length > 0
         ? Number(
             (
-              validBlocks.reduce((acc, b) => acc + (b.lossPct ?? 0), 0) / validBlocks.length
+              nextProbeTasks.reduce((s, t) => s + t.lossPct, 0) / nextProbeTasks.length
             ).toFixed(1)
           )
         : 0;
@@ -1591,9 +1594,9 @@ function stepDemoFleet(prev: ProbeNode[]): ProbeNode[] {
       totalRx: node.totalRx + addedRx,
       totalTx: node.totalTx + addedTx,
       pingMs: nextPing,
-      pingHistory: [...node.pingHistory.slice(-(BLOCK_COUNT - 1)), nextPing],
+      pingHistory: [...node.pingHistory.slice(-(SPARK_POINT_COUNT - 1)), nextPing],
       packetLoss: avgLoss,
-      blockHistory: nextBlockHistory,
+      probeTasks: nextProbeTasks,
     };
   });
 }
@@ -1663,9 +1666,10 @@ function generateDemoNodeHistory(node: ProbeNode, hours: number): NodeMetricsDet
     hours,
     metrics,
     probes: [
-      makeCarrier('ct', '电信 CT · TCP', '#67e8f9', -3, baseLoss),
-      makeCarrier('cu', '联通 CU · TCP', '#fbbf24', 1, Number((baseLoss * 0.5).toFixed(1))),
-      makeCarrier('cm', '移动 CM · TCP', '#c084fc', 5, Number((baseLoss + 0.1).toFixed(1))),
+      makeCarrier('ct', '电信 CT · TCP', PROBE_PALETTE[0], -3, baseLoss),
+      makeCarrier('cu', '联通 CU · TCP', PROBE_PALETTE[1], 1, Number((baseLoss * 0.4).toFixed(1))),
+      makeCarrier('cm', '移动 CM · TCP', PROBE_PALETTE[2], 5, Number((baseLoss * 0.8).toFixed(1))),
+      makeCarrier('bgp', 'BGP 国际 · ICMP', PROBE_PALETTE[3], 9, Number((baseLoss * 0.2).toFixed(1))),
     ],
   };
 }

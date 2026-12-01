@@ -48,6 +48,15 @@
       "help": "节点列表上方的在线节点数、实时总带宽、月度流量与中位延迟液态融合栏"
     },
     {
+      "key": "max_ping_tasks",
+      "type": "number",
+      "label": "卡片显示的探测线路数量",
+      "default": 3,
+      "min": 0,
+      "max": 20,
+      "help": "每张节点卡片按面板顺序同时展示几条延迟与丢包探测线路（设为 0 隐藏探测栏，设为 20 显示全部）"
+    },
+    {
       "key": "enable_inspector",
       "type": "boolean",
       "label": "启用 Playground 光学材质微调",
