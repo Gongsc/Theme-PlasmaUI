@@ -385,9 +385,10 @@ export const App: React.FC = () => {
         n.group.toLowerCase().includes(q) ||
         n.country.toLowerCase().includes(q) ||
         n.os.toLowerCase().includes(q) ||
-        n.publicRemark.toLowerCase().includes(q)
+        n.publicRemark.toLowerCase().includes(q) ||
+        Boolean(site.loggedIn && n.privateRemark?.toLowerCase().includes(q))
     );
-  }, [groupScopedNodes, searchQuery]);
+  }, [groupScopedNodes, searchQuery, site.loggedIn]);
 
   const clusteredGroups = useMemo(() => {
     const useOperatorGroups = groups.length > 0;
@@ -603,6 +604,7 @@ export const App: React.FC = () => {
                                   node={node}
                                   liteMode={liteMode}
                                   fuse={grp.list.length > 1}
+                                  loggedIn={site.loggedIn}
                                   group={grp.code}
                                   onSelect={(n) => navigateToNode(n.id)}
                                 />
@@ -621,6 +623,7 @@ export const App: React.FC = () => {
                             node={node}
                             liteMode={liteMode}
                             fuse={false}
+                            loggedIn={site.loggedIn}
                             onSelect={(n) => navigateToNode(n.id)}
                           />
                         ))}
@@ -631,6 +634,7 @@ export const App: React.FC = () => {
                       <CompactTable
                         nodes={filteredNodes}
                         liteMode={liteMode}
+                        loggedIn={site.loggedIn}
                         onSelect={(n) => navigateToNode(n.id)}
                       />
                     )}
@@ -676,6 +680,7 @@ export const App: React.FC = () => {
                               node={node}
                               liteMode={liteMode}
                               fuse={true}
+                              loggedIn={site.loggedIn}
                               draggable={!liteMode}
                               bounds={stageRef}
                               offset={stageOffsets[node.id] ?? { x: 0, y: 0 }}
@@ -729,6 +734,7 @@ export const App: React.FC = () => {
         node={selectedNode}
         retentionDays={site.retentionDays}
         isLiveDemo={site.isLiveDemo}
+        loggedIn={site.loggedIn}
         onClose={() => navigateToNode(null)}
       />
     </div>

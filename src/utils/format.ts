@@ -1,6 +1,17 @@
 import type { ProbeNode } from '../types';
 
 /**
+ * Splits remark text on Chinese/English commas and semicolons into individual badge items.
+ */
+export function splitRemarkTags(raw?: string): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[,，;；]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+/**
  * Strips verbose `/etc/os-release` PRETTY_NAME suffixes so card subtitles stay compact.
  * Example: "Debian GNU/Linux 12 (bookworm)" -> "Debian 12"
  *          "Ubuntu 24.04.1 LTS (Noble Numbat)" -> "Ubuntu 24.04.1 LTS"

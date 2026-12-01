@@ -6,18 +6,25 @@ import {
   formatNodeStatusBadge,
   formatRate,
   osName,
+  splitRemarkTags,
 } from '../utils/format';
 import { PlasmaSurface } from './PlasmaSurface';
 
 interface CompactTableProps {
   nodes: ProbeNode[];
   liteMode: boolean;
+  loggedIn?: boolean;
   onSelect: (node: ProbeNode) => void;
 }
 
 type SortKey = 'order' | 'name' | 'cpu' | 'mem' | 'netRx' | 'pingMs' | 'uptime';
 
-export const CompactTable: React.FC<CompactTableProps> = ({ nodes, liteMode, onSelect }) => {
+export const CompactTable: React.FC<CompactTableProps> = ({
+  nodes,
+  liteMode,
+  loggedIn = false,
+  onSelect,
+}) => {
   const [sortKey, setSortKey] = useState<SortKey>('order');
   const [asc, setAsc] = useState(true);
 
@@ -122,6 +129,8 @@ export const CompactTable: React.FC<CompactTableProps> = ({ nodes, liteMode, onS
               const memPct = node.memTotal > 0 ? (node.memUsed / node.memTotal) * 100 : 0;
               const statusInfo = formatNodeStatusBadge(node);
               const { severity: sev } = statusInfo;
+              const publicTags = splitRemarkTags(node.publicRemark);
+              const adminTags = loggedIn ? splitRemarkTags(node.privateRemark) : [];
               return (
                 <tr
                   key={node.id}
@@ -135,6 +144,23 @@ export const CompactTable: React.FC<CompactTableProps> = ({ nodes, liteMode, onS
                         <span className="pp-region-tag pp-mono">{node.country}</span>
                       )}
                       <span className="pp-row-name">{node.name}</span>
+                      {(publicTags.length > 0 || adminTags.length > 0) && (
+                        <span className="pp-remark-tags pp-remark-tags--inline">
+                          {publicTags.map((tag, idx) => (
+                            <span key={`pub-${idx}-${tag}`} className="pp-remark-tag">
+                              {tag}
+                            </span>
+                          ))}
+                          {adminTags.map((tag, idx) => (
+                            <span
+                              key={`adm-${idx}-${tag}`}
+                              className="pp-remark-tag pp-remark-tag--admin"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </span>
+                      )}
                     </div>
                   </th>
                   <td className="pp-mono pp-td-muted">

@@ -8,6 +8,7 @@ import {
   formatPair,
   formatRate,
   osName,
+  splitRemarkTags,
 } from '../utils/format';
 import { PlasmaSurface } from './PlasmaSurface';
 import { LatencyLossBar } from './LatencyLossBar';
@@ -16,6 +17,7 @@ interface NodeCardProps {
   node: ProbeNode;
   liteMode: boolean;
   fuse: boolean;
+  loggedIn?: boolean;
   draggable?: boolean;
   bounds?: React.RefObject<HTMLElement | null>;
   group?: string;
@@ -29,6 +31,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
   node,
   liteMode,
   fuse,
+  loggedIn = false,
   draggable = false,
   bounds,
   group,
@@ -73,6 +76,9 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         node.cores > 0 ? `${node.cores}C` : '',
       ].filter(Boolean)
     : [];
+
+  const publicTags = splitRemarkTags(node.publicRemark);
+  const adminTags = loggedIn ? splitRemarkTags(node.privateRemark) : [];
 
   const handleClick = () => {
     if (draggedRef.current) {
@@ -163,10 +169,23 @@ export const NodeCard: React.FC<NodeCardProps> = ({
           )}
         </div>
 
-        {node.publicRemark && (
-          <p className="pp-node-remark" title={node.publicRemark}>
-            {node.publicRemark}
-          </p>
+        {(publicTags.length > 0 || adminTags.length > 0) && (
+          <div className="pp-remark-tags">
+            {publicTags.map((tag, idx) => (
+              <span key={`pub-${idx}-${tag}`} className="pp-remark-tag" title={tag}>
+                {tag}
+              </span>
+            ))}
+            {adminTags.map((tag, idx) => (
+              <span
+                key={`adm-${idx}-${tag}`}
+                className="pp-remark-tag pp-remark-tag--admin"
+                title={tag}
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
         )}
       </header>
 

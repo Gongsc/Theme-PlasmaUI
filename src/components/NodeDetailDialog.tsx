@@ -10,12 +10,14 @@ import {
   formatRate,
   formatUptime,
   osName,
+  splitRemarkTags,
 } from '../utils/format';
 
 interface NodeDetailDialogProps {
   node: ProbeNode | null;
   retentionDays: number;
   isLiveDemo: boolean;
+  loggedIn: boolean;
   onClose: () => void;
 }
 
@@ -23,6 +25,7 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
   node,
   retentionDays,
   isLiveDemo,
+  loggedIn,
   onClose,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -119,6 +122,8 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
 
   const statusInfo = node ? formatNodeStatusBadge(node) : null;
   const expiryInfo = node ? formatExpiryBadge(node.expiresIn) : null;
+  const publicTags = node ? splitRemarkTags(node.publicRemark) : [];
+  const adminTags = node && loggedIn ? splitRemarkTags(node.privateRemark) : [];
 
   return (
     <dialog
@@ -163,16 +168,18 @@ export const NodeDetailDialog: React.FC<NodeDetailDialogProps> = ({
                   .join(' · ')}
               </p>
 
-              {(node.publicRemark || node.privateRemark) && (
+              {(publicTags.length > 0 || adminTags.length > 0) && (
                 <div className="pp-dialog-remarks">
-                  {node.publicRemark && (
-                    <span className="pp-dialog-remark-pill">{node.publicRemark}</span>
-                  )}
-                  {node.privateRemark && (
-                    <span className="pp-dialog-remark-pill pp-dialog-remark-pill--private">
-                      管理员备注：{node.privateRemark}
+                  {publicTags.map((tag, idx) => (
+                    <span key={`pub-${idx}-${tag}`} className="pp-remark-tag">
+                      {tag}
                     </span>
-                  )}
+                  ))}
+                  {adminTags.map((tag, idx) => (
+                    <span key={`adm-${idx}-${tag}`} className="pp-remark-tag pp-remark-tag--admin">
+                      {tag}
+                    </span>
+                  ))}
                 </div>
               )}
             </div>
