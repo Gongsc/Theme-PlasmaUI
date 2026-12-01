@@ -773,7 +773,7 @@ export const App: React.FC = () => {
       radius={26}
       grid={24}
       magnet={40}
-      maxSurfaces={32}
+      maxSurfaces={44}
       zIndex={0}
       freezeOnScroll={true}
     >

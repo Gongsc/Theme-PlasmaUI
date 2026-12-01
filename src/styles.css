@@ -19,6 +19,9 @@
   --font-serif: 'Cormorant Garamond', 'Noto Serif SC', Georgia, serif;
   --font-sans: 'Onest', -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --pp-page-max: 3200px;
+  --pp-gutter: clamp(20px, 4.2vw, 96px);
 }
 
 *,
@@ -128,9 +131,10 @@ input {
 
 .pp-nav-wrap {
   position: relative;
-  max-width: 1220px;
+  width: 100%;
+  max-width: var(--pp-page-max);
   margin: 0 auto;
-  padding: 22px 20px 0;
+  padding: 22px var(--pp-gutter) 0;
 }
 
 .pp-nav {
@@ -298,9 +302,10 @@ input {
  * -------------------------------------------------------------------------- */
 
 .pp-container {
-  max-width: 1220px;
+  width: 100%;
+  max-width: var(--pp-page-max);
   margin: 0 auto;
-  padding: 46px 20px 56px;
+  padding: 44px var(--pp-gutter) 56px;
 }
 
 /* Gap 14px (< blend 32..56px) causes all 4 KPI cards to fuse into one liquid bar! */
@@ -524,13 +529,13 @@ input {
 /* Inside a region cluster, gap: 12px (< blend 32..56px) triggers organic liquid bridging! */
 .pp-cluster-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(365px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 342px), 1fr));
   gap: 12px;
 }
 
 .pp-standard-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(365px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 342px), 1fr));
   gap: 24px;
 }
 
@@ -1105,7 +1110,7 @@ input {
 
 .pp-stage-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
   gap: 28px;
   padding: 12px 4px;
 }
@@ -1919,12 +1924,16 @@ input {
 }
 
 @media (max-width: 640px) {
+  :root {
+    --pp-gutter: 14px;
+  }
+
   .pp-nav-wrap {
-    padding: 10px 12px 0;
+    padding: 12px var(--pp-gutter) 0;
   }
 
   .pp-container {
-    padding: 26px 12px 42px;
+    padding: 26px var(--pp-gutter) 42px;
   }
 
   .pp-kpi-strip {
